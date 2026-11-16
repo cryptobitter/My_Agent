@@ -392,7 +392,9 @@ def _call_ollama(
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        # Bypass any environment HTTP proxies for direct local loopback connection
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=120) as resp:
             body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.URLError as exc:
         raise RuntimeError(
@@ -421,6 +423,26 @@ def _call_ollama(
             else:
                 fn_args = {}
             tool_calls.append(ToolCall(id=call_id, name=fn_name, args=fn_args))
+
+    # Smart fallback for local open models that output JSON tool calls in content
+    if not tool_calls and choice_msg.get("content"):
+        content_str = choice_msg["content"].strip()
+        if content_str.startswith("{") and content_str.endswith("}"):
+            try:
+                parsed_json = json.loads(content_str)
+                if isinstance(parsed_json, dict) and "name" in parsed_json:
+                    fn_name = parsed_json["name"]
+                    fn_args = parsed_json.get("arguments", {})
+                    if isinstance(fn_args, str):
+                        try:
+                            fn_args = json.loads(fn_args)
+                        except Exception:
+                            fn_args = {}
+                    call_id = f"call_{uuid.uuid4().hex[:8]}"
+                    tool_calls.append(ToolCall(id=call_id, name=fn_name, args=fn_args))
+                    choice_msg["content"] = None
+            except Exception:
+                pass
 
     usage = body.get("usage", {})
     input_tokens = usage.get("prompt_tokens", 0)

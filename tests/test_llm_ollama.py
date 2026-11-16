@@ -29,7 +29,10 @@ def test_ollama_text_response():
     mock_resp.read.return_value = json.dumps(mock_response_data).encode("utf-8")
     mock_resp.__enter__.return_value = mock_resp
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    mock_opener = MagicMock()
+    mock_opener.open.return_value = mock_resp
+
+    with patch("urllib.request.build_opener", return_value=mock_opener):
         res = _call_ollama(
             messages=[{"role": "user", "content": "Hi"}],
             tools=[],
@@ -72,7 +75,10 @@ def test_ollama_tool_call_response():
     mock_resp.read.return_value = json.dumps(mock_response_data).encode("utf-8")
     mock_resp.__enter__.return_value = mock_resp
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    mock_opener = MagicMock()
+    mock_opener.open.return_value = mock_resp
+
+    with patch("urllib.request.build_opener", return_value=mock_opener):
         res = _call_ollama(
             messages=[{"role": "user", "content": "What time is it?"}],
             tools=[{"name": "get_current_time", "description": "Get time"}],
@@ -89,7 +95,10 @@ def test_ollama_connection_error_raises_runtime_error():
     """Verify friendly error message when Ollama is not running."""
     import urllib.error
 
-    with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("Connection refused")):
+    mock_opener = MagicMock()
+    mock_opener.open.side_effect = urllib.error.URLError("Connection refused")
+
+    with patch("urllib.request.build_opener", return_value=mock_opener):
         with pytest.raises(RuntimeError) as exc_info:
             _call_ollama(
                 messages=[{"role": "user", "content": "Hi"}],
