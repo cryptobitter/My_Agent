@@ -1,11 +1,12 @@
 """Provider-neutral LLM interface for my-agent.
 
-This module isolates all provider-specific code (currently Google Gemini).
+This module isolates all provider-specific code (Gemini, Groq, and later Ollama).
 The rest of the codebase (loop.py, tools, main.py) only interacts with
 the provider-neutral message dicts, ToolCall, and LLMResponse dataclasses.
 """
 
 from dataclasses import dataclass, field
+import json
 import time
 from typing import Any
 import uuid
@@ -13,7 +14,14 @@ import uuid
 from google import genai
 from google.genai import errors, types
 
-from agent.config import GEMINI_API_KEY, GEMINI_MODEL, MAX_OUTPUT_TOKENS
+from agent.config import (
+    GEMINI_API_KEY,
+    GEMINI_MODEL,
+    GROQ_API_KEY,
+    GROQ_MODEL,
+    LLM_PROVIDER,
+    MAX_OUTPUT_TOKENS,
+)
 
 
 # ============================================================================
@@ -41,30 +49,23 @@ class LLMResponse:
 
 
 # Module-level Gemini client cache
-_client: genai.Client | None = None
+_gemini_client: genai.Client | None = None
 
 
 def _get_gemini_client() -> genai.Client:
     """Return a singleton instance of the Gemini API client."""
-    global _client
-    if _client is None:
-        _client = genai.Client(api_key=GEMINI_API_KEY)
-    return _client
+    global _gemini_client
+    if _gemini_client is None:
+        _gemini_client = genai.Client(api_key=GEMINI_API_KEY)
+    return _gemini_client
 
+
+# ============================================================================
+# GEMINI ADAPTER
+# ============================================================================
 
 def _convert_neutral_messages_to_gemini(messages: list[dict[str, Any]]) -> list[types.Content]:
-    """Convert neutral message dictionaries to Gemini's types.Content objects.
-
-    Neutral Message Formats:
-    - User: {"role": "user", "content": str}
-    - Assistant: {"role": "assistant", "content": str | None, "tool_calls": [...]}
-    - Tool: {"role": "tool", "tool_call_id": str, "name": str, "content": str}
-
-    Gemini Format:
-    - User content has role "user".
-    - Assistant content has role "model", containing text and/or function_call parts.
-    - Tool results are represented as function_response parts within a "user" role turn.
-    """
+    """Convert neutral message dictionaries to Gemini's types.Content objects."""
     contents: list[types.Content] = []
 
     for msg in messages:
@@ -133,27 +134,15 @@ def _convert_neutral_tools_to_gemini(tools: list[dict[str, Any]]) -> list[types.
     return [types.Tool(function_declarations=declarations)]
 
 
-def call_llm(
+def _call_gemini(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]],
     system_prompt: str,
 ) -> LLMResponse:
-    """Call the LLM with neutral messages and tool schemas, returning an LLMResponse.
-
-    ==========================================================================
-    ARCHITECTURAL NOTE FOR FUTURE PHASES:
-    In Phase 7, an offline Ollama model will plug into this function.
-    Because the agent loop in `loop.py` strictly relies on neutral formats
-    (ToolCall, LLMResponse, and neutral message dicts), swapping or branching
-    to Ollama will happen entirely inside this function without altering
-    `loop.py` or `tools/`.
-    ==========================================================================
-    """
-    # 1. Convert neutral messages and tools to Gemini's format
+    """Call Google Gemini API."""
     gemini_contents = _convert_neutral_messages_to_gemini(messages)
     gemini_tools = _convert_neutral_tools_to_gemini(tools)
 
-    # 2. Build Gemini generation configuration
     config = types.GenerateContentConfig(
         system_instruction=system_prompt,
         max_output_tokens=MAX_OUTPUT_TOKENS,
@@ -166,8 +155,6 @@ def call_llm(
     )
 
     client = _get_gemini_client()
-
-    # 3. Call the API with automatic retry and backoff on rate-limits/network errors
     max_retries = 3
     backoff_seconds = 2.0
     last_error: Exception | None = None
@@ -218,7 +205,6 @@ def call_llm(
             f"Failed to communicate with Gemini API after {max_retries} attempts: {last_error}"
         )
 
-    # 4. Parse the Gemini response back into our neutral LLMResponse format
     text: str | None = None
     tool_calls: list[ToolCall] = []
     finish_reason: str = "UNKNOWN"
@@ -246,7 +232,6 @@ def call_llm(
             if text_chunks:
                 text = "".join(text_chunks)
 
-    # Extract token usage from metadata
     input_tokens = 0
     output_tokens = 0
     if response.usage_metadata:
@@ -260,3 +245,125 @@ def call_llm(
         output_tokens=output_tokens,
         finish_reason=finish_reason,
     )
+
+
+# ============================================================================
+# GROQ ADAPTER (Ultra-fast, generous free tier)
+# ============================================================================
+
+def _call_groq(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    system_prompt: str,
+) -> LLMResponse:
+    """Call Groq API using standard OpenAI-compatible format."""
+    from groq import Groq
+
+    client = Groq(api_key=GROQ_API_KEY)
+
+    # Format tools for Groq/OpenAI function specification
+    groq_tools = None
+    if tools:
+        groq_tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": t["name"],
+                    "description": t.get("description", ""),
+                    "parameters": t.get("parameters", {"type": "object", "properties": {}}),
+                },
+            }
+            for t in tools
+        ]
+
+    # Prepend system instruction
+    groq_messages: list[dict[str, Any]] = [
+        {"role": "system", "content": system_prompt}
+    ]
+
+    for msg in messages:
+        role = msg["role"]
+        if role == "user":
+            groq_messages.append({"role": "user", "content": msg["content"]})
+        elif role == "assistant":
+            entry: dict[str, Any] = {"role": "assistant", "content": msg.get("content")}
+            if msg.get("tool_calls"):
+                entry["tool_calls"] = [
+                    {
+                        "id": tc.id if isinstance(tc, ToolCall) else tc["id"],
+                        "type": "function",
+                        "function": {
+                            "name": tc.name if isinstance(tc, ToolCall) else tc["name"],
+                            "arguments": json.dumps(tc.args if isinstance(tc, ToolCall) else tc.get("args", {})),
+                        },
+                    }
+                    for tc in msg["tool_calls"]
+                ]
+            groq_messages.append(entry)
+        elif role == "tool":
+            groq_messages.append({
+                "role": "tool",
+                "tool_call_id": msg["tool_call_id"],
+                "content": str(msg["content"]),
+            })
+
+    kwargs: dict[str, Any] = {
+        "model": GROQ_MODEL,
+        "messages": groq_messages,
+        "max_tokens": MAX_OUTPUT_TOKENS,
+    }
+    if groq_tools:
+        kwargs["tools"] = groq_tools
+
+    response = client.chat.completions.create(**kwargs)
+    choice = response.choices[0]
+    choice_msg = choice.message
+
+    tool_calls: list[ToolCall] = []
+    if choice_msg.tool_calls:
+        for tc in choice_msg.tool_calls:
+            call_id = tc.id
+            fn_name = tc.function.name
+            try:
+                fn_args = json.loads(tc.function.arguments) if tc.function.arguments else {}
+            except Exception:
+                fn_args = {}
+            tool_calls.append(ToolCall(id=call_id, name=fn_name, args=fn_args))
+
+    input_tokens = response.usage.prompt_tokens if response.usage else 0
+    output_tokens = response.usage.completion_tokens if response.usage else 0
+
+    return LLMResponse(
+        text=choice_msg.content,
+        tool_calls=tool_calls,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        finish_reason=str(choice.finish_reason),
+    )
+
+
+# ============================================================================
+# MAIN DISPATCHER
+# ============================================================================
+
+def call_llm(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    system_prompt: str,
+) -> LLMResponse:
+    """Call the active LLM provider (Groq or Gemini).
+
+    If the primary provider is Gemini and hits quota exhaustion, it will
+    automatically fall back to Groq if GROQ_API_KEY is configured.
+    """
+    if LLM_PROVIDER == "groq" and GROQ_API_KEY:
+        return _call_groq(messages, tools, system_prompt)
+
+    try:
+        return _call_gemini(messages, tools, system_prompt)
+    except Exception as exc:
+        # Automatic fallback: if Gemini fails and Groq is ready, switch over seamlessly
+        if GROQ_API_KEY:
+            print(f"\n[Provider Notice] Gemini unavailable ({exc}). Failing over to Groq ({GROQ_MODEL})...\n")
+            return _call_groq(messages, tools, system_prompt)
+        raise

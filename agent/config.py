@@ -24,18 +24,23 @@ load_dotenv(dotenv_path=BASE_DIR / ".env")
 # Note: Check current model names in Google AI Studio
 # (e.g., 'gemini-3.5-flash', 'gemini-3.7-flash').
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+
+# Groq configuration
+GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+GROQ_MODEL: str = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
+
+# LLM provider: 'groq' or 'gemini'
+LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "groq" if GROQ_API_KEY else "gemini")
 
 # Operational loop limits
 MAX_STEPS: int = 15
 MAX_OUTPUT_TOKENS: int = 4000
 TOKEN_BUDGET: int = 50000
 
-# Gemini API Key validation
-GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-if not GEMINI_API_KEY or GEMINI_API_KEY == "your_key_here":
+# API Key validation
+if not GEMINI_API_KEY and not GROQ_API_KEY:
     raise ValueError(
-        "GEMINI_API_KEY is missing or unconfigured.\n"
-        "Please create a .env file from .env.example:\n"
-        "  copy .env.example .env\n"
-        "Then open .env and set your valid GEMINI_API_KEY from Google AI Studio."
+        "No API key configured.\n"
+        "Please create a .env file and set GEMINI_API_KEY or GROQ_API_KEY."
     )
