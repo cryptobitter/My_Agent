@@ -126,6 +126,12 @@ You: What files are in the workspace?
 3. **Smart Rate-Limit Recovery**:
    - Automatically detects free-tier quota limits (HTTP 429) and pauses gracefully (10s backoff) to allow the quota window to reset without aborting your conversation.
 
+4. **Sandboxed Shell Execution (Phase 4)**:
+   - Tool `run_shell` executes terminal commands strictly inside `workspace/`.
+   - Enforces a 30-second timeout to prevent runaway scripts or stuck input loops.
+   - Automatically blocks destructive system commands (`format`, `shutdown`, etc.).
+   - Always triggers Human-in-the-Loop approval before execution.
+
 ---
 
 ## Project Roadmap / Phases
@@ -134,7 +140,7 @@ You: What files are in the workspace?
 - [x] **Phase 1: The Bare Agent Loop** — Provider-neutral interface, Gemini adapter, `get_time` tool, step logging, and loop limits.
 - [x] **Phase 2: Local File Tools** — Reading, writing, and workspace containment security.
 - [x] **Phase 3: Guardrails & Human Approval** — Risk assessment, human confirmation for file writes, rejection recovery.
-- [ ] **Phase 4: Shell Execution** — Safe command execution inside workspace.
+- [x] **Phase 4: Shell Execution** — Sandboxed command runner with timeouts, safety blocklist, and human approval.
 - [ ] **Phase 5: Memory & Persistence** — Conversation threads, SQLite session storage, context compaction.
 - [ ] **Phase 6: Multi-Channel Messaging** — Telegram / Discord interface.
 - [ ] **Phase 7: Offline Ollama Support** — Provider routing without altering the agent loop.

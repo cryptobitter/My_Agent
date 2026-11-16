@@ -38,6 +38,10 @@ def assess_tool_risk(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
             return RISK_HIGH, f"Overwrites existing file '{rel_path}'."
         return RISK_MEDIUM, f"Creates new file '{rel_path}' in workspace."
 
+    if tool_name == "run_shell":
+        cmd = args.get("command", "")
+        return RISK_HIGH, f"Executes terminal command: '{cmd}' in workspace."
+
     # Unknown or future tools default to HIGH risk for safety
     return RISK_HIGH, f"Unknown or unclassified tool '{tool_name}'."
 
@@ -84,6 +88,11 @@ def request_human_approval(tool_name: str, args: dict[str, Any]) -> bool:
         print(f" Target: workspace/{path}")
         print(" Preview:")
         print(preview_text)
+
+    if tool_name == "run_shell":
+        cmd = args.get("command", "")
+        print(f" Command: {cmd}")
+        print(" Working Directory: workspace/")
 
     print("-" * 64)
 

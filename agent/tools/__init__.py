@@ -14,6 +14,7 @@ from agent.tools.file_tools import (
     write_file,
     list_dir,
 )
+from agent.tools.shell import RUN_SHELL_SCHEMA, run_shell
 
 # Central registry of all tools available to the agent.
 # Maps tool name to its executable function and neutral schema dict.
@@ -33,6 +34,10 @@ REGISTRY: dict[str, dict[str, Any]] = {
     "list_dir": {
         "function": list_dir,
         "schema": LIST_DIR_SCHEMA,
+    },
+    "run_shell": {
+        "function": run_shell,
+        "schema": RUN_SHELL_SCHEMA,
     },
 }
 

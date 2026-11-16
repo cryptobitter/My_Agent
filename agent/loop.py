@@ -20,6 +20,7 @@ Rules:
 2. Ask the user if unclear.
 3. Never invent or hallucinate tool results; only use what tools return.
 4. Be concise, direct, and factual in your answers.
+5. For large or complex tasks, break the work down into small, logical steps. Create or modify one file at a time rather than trying to do everything in a single turn.
 """
 
 
