@@ -19,17 +19,21 @@ import agent.loop
 from agent.loop import run_agent
 
 
+TEST_ARTIFACTS = {"approved.txt", "denied.txt", "existing.txt"}
+
+
 @pytest.fixture(autouse=True)
-def clean_workspace():
-    """Ensure workspace is clean before and after each test."""
+def cleanup_test_artifacts():
+    """Clean up only test-generated files in workspace, leaving user files safe."""
     yield
-    for item in WORKSPACE_DIR.iterdir():
-        if item.name != ".gitkeep":
-            if item.is_file():
-                item.unlink()
-            elif item.is_dir():
+    for name in TEST_ARTIFACTS:
+        target = WORKSPACE_DIR / name
+        if target.exists():
+            if target.is_file():
+                target.unlink()
+            elif target.is_dir():
                 import shutil
-                shutil.rmtree(item)
+                shutil.rmtree(target)
 
 
 def test_guardrail_risk_assessment():

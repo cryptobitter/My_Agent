@@ -14,18 +14,22 @@ import agent.loop
 from agent.loop import run_agent
 
 
+# Known test-generated files and folders to clean up without touching user files
+TEST_ARTIFACTS = {"test.txt", "agent_output.txt", "alpha.txt", "sub", "subfolder"}
+
+
 @pytest.fixture(autouse=True)
-def cleanup_workspace():
-    """Ensure tests operate in a clean workspace environment."""
+def cleanup_test_artifacts():
+    """Clean up only test-generated files in workspace, leaving user files safe."""
     yield
-    # Clean up any test files created in workspace, preserving .gitkeep
-    for item in WORKSPACE_DIR.iterdir():
-        if item.name != ".gitkeep":
-            if item.is_file():
-                item.unlink()
-            elif item.is_dir():
+    for name in TEST_ARTIFACTS:
+        target = WORKSPACE_DIR / name
+        if target.exists():
+            if target.is_file():
+                target.unlink()
+            elif target.is_dir():
                 import shutil
-                shutil.rmtree(item)
+                shutil.rmtree(target)
 
 
 def test_write_and_read_file():
