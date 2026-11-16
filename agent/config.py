@@ -46,6 +46,9 @@ CLOUD_SYNC_DIR: Path | None = Path(raw_cloud_dir) if raw_cloud_dir else None
 TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_ALLOWED_USERS: str = os.getenv("TELEGRAM_ALLOWED_USERS", "")
 
+# Autonomous execution flag: if True, executes actions without interactive [y/N] prompts
+AUTO_APPROVE: bool = os.getenv("AUTO_APPROVE", "false").lower() in ("true", "1", "yes")
+
 # Operational loop limits
 MAX_STEPS: int = 15
 MAX_OUTPUT_TOKENS: int = 4000

@@ -9,20 +9,14 @@ Implements the fundamental observe-think-act reasoning cycle:
 
 from typing import Any
 from agent.config import MAX_STEPS, TOKEN_BUDGET
+from agent.context import build_system_prompt
 from agent.guardrails import needs_approval, request_human_approval
 from agent.llm import LLMResponse, call_llm
 from agent.memory import compact_history, get_history, save_message
 from agent.tools import get_tool_schemas, run_tool
 
-# System prompt defining the identity, behavioral constraints, and instructions
-SYSTEM_PROMPT: str = """You are a careful personal assistant running on the user's laptop.
-Rules:
-1. Use tools when you need external or up-to-date information.
-2. Ask the user if unclear.
-3. Never invent or hallucinate tool results; only use what tools return.
-4. Be concise, direct, and factual in your answers.
-5. For large or complex tasks, break the work down into small, logical steps. Create or modify one file at a time rather than trying to do everything in a single turn.
-"""
+# Default fallback system prompt (dynamically enriched per run)
+SYSTEM_PROMPT: str = build_system_prompt()
 
 
 def run_agent(goal: str, session_id: str | None = None) -> str:
@@ -51,13 +45,14 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
 
     tool_schemas = get_tool_schemas()
     total_tokens: int = 0
+    active_system_prompt = build_system_prompt()
 
     for step in range(1, MAX_STEPS + 1):
         # 2. Call the provider-neutral LLM interface
         response: LLMResponse = call_llm(
             messages=messages,
             tools=tool_schemas,
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=active_system_prompt,
         )
 
         # Update running token usage

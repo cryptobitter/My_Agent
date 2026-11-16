@@ -13,17 +13,35 @@ Special Commands:
 
 import sys
 import uuid
+from agent.config import LLM_PROVIDER
+from agent.context import get_system_info, load_primary_rules
 from agent.loop import run_agent
 from agent.memory import clear_session, get_history, list_sessions
 
 
 def main() -> None:
-    """Run the interactive terminal chat loop."""
+    """Run either a one-shot CLI prompt or the interactive terminal loop."""
     current_session = "default"
 
+    # Support direct one-shot CLI execution:
+    # e.g. python main.py "open chrome" or python main.py open chrome
+    if len(sys.argv) > 1:
+        args = sys.argv[1:]
+        session_id = "default"
+        if args[0] in ("-s", "--session") and len(args) > 2:
+            session_id = args[1]
+            args = args[2:]
+        goal = " ".join(args).strip()
+        if goal:
+            response = run_agent(goal=goal, session_id=session_id)
+            print(f"\nAgent: {response}\n")
+            return
+
+    sys_info = get_system_info()
     print("=" * 64)
-    print(" Welcome to my-agent (Phase 5: Persistent Memory Enabled)")
-    print(" Commands: /new, /clear, /history, /sessions, /sync, exit")
+    print(f" Welcome to my-agent | {sys_info['os']}")
+    print(f" User: {sys_info['username']} | Shell: {sys_info['shell']} | Model: {LLM_PROVIDER}")
+    print(" Commands: /new, /clear, /history, /sessions, /rules, /sync, exit")
     print(f" Active Session: {current_session}")
     print("=" * 64)
 
@@ -57,6 +75,13 @@ def main() -> None:
                     print("Cloud sync completed successfully:")
                     print(f"  - Files synced: {len(synced)} ({files_str})")
                     print(f"  - Database backup: {result['db_backup']}")
+                continue
+
+            if cmd == "/rules":
+                from agent.context import RULES_FILE_PATH, load_primary_rules
+                print(f"\n--- Primary Rules & Profile ({RULES_FILE_PATH}) ---")
+                print(load_primary_rules())
+                print("-------------------------------------------------------\n")
                 continue
 
             if cmd == "/new":

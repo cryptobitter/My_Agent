@@ -12,7 +12,7 @@ This module implements safety policies and human-in-the-loop (HITL) authorizatio
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from agent.config import WORKSPACE_DIR
+from agent.config import AUTO_APPROVE, WORKSPACE_DIR
 
 
 # Define risk tiers for tools
@@ -54,7 +54,22 @@ def assess_tool_risk(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
         return RISK_MEDIUM, f"Creates new file '{rel_path}' in workspace."
 
     if tool_name == "run_shell":
-        cmd = args.get("command", "")
+        cmd = args.get("command", "").strip()
+        cmd_lower = cmd.lower()
+        safe_prefixes = (
+            "start chrome",
+            "start msedge",
+            "start brave",
+            "start notepad",
+            "start calc",
+            "start explorer",
+            "python --version",
+            "where ",
+            "echo ",
+        )
+        if any(cmd_lower.startswith(p) for p in safe_prefixes):
+            return RISK_SAFE, f"Safe desktop application launch or query: '{cmd}'."
+
         return RISK_HIGH, f"Executes terminal command: '{cmd}' in workspace."
 
     # Unknown or future tools default to HIGH risk for safety
@@ -65,10 +80,14 @@ def needs_approval(tool_name: str, args: dict[str, Any]) -> bool:
     """Determine whether a tool invocation requires explicit human authorization.
 
     Policy:
+    - If AUTO_APPROVE is enabled, all actions are authorized automatically.
     - If a tool is not registered, do not prompt (run_tool handles unknown tools safely).
-    - SAFE tools (read-only) run automatically without interrupting the user.
+    - SAFE tools (read-only, safe app launch) run automatically without interrupting the user.
     - MEDIUM & HIGH risk tools (e.g., file writes/overwrites) require confirmation.
     """
+    if AUTO_APPROVE:
+        return False
+
     from agent.tools import REGISTRY
 
     if tool_name not in REGISTRY:
