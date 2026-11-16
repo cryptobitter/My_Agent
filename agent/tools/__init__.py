@@ -6,6 +6,14 @@ and safely executes tools without crashing the agent loop.
 
 from typing import Any, Callable
 from agent.tools.get_time import GET_TIME_SCHEMA, get_time
+from agent.tools.file_tools import (
+    READ_FILE_SCHEMA,
+    WRITE_FILE_SCHEMA,
+    LIST_DIR_SCHEMA,
+    read_file,
+    write_file,
+    list_dir,
+)
 
 # Central registry of all tools available to the agent.
 # Maps tool name to its executable function and neutral schema dict.
@@ -13,7 +21,19 @@ REGISTRY: dict[str, dict[str, Any]] = {
     "get_time": {
         "function": get_time,
         "schema": GET_TIME_SCHEMA,
-    }
+    },
+    "read_file": {
+        "function": read_file,
+        "schema": READ_FILE_SCHEMA,
+    },
+    "write_file": {
+        "function": write_file,
+        "schema": WRITE_FILE_SCHEMA,
+    },
+    "list_dir": {
+        "function": list_dir,
+        "schema": LIST_DIR_SCHEMA,
+    },
 }
 
 

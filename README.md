@@ -15,18 +15,20 @@ my-agent/
     config.py            # Environment configuration and safety limits
     llm.py               # Provider-neutral LLM interface with Gemini adapter
     loop.py              # Core observe-think-act reasoning cycle
-    guardrails.py        # Placeholder for safety & approval checks (Phase 2/3)
+    guardrails.py        # Placeholder for safety & approval checks (Phase 3)
     memory.py            # Placeholder for context persistence (Phase 5)
     tools/
       __init__.py        # Tool registry and safe execution wrapper
       get_time.py        # Local time retrieval tool and schema
+      file_tools.py      # Local file operations (read, write, list) with sandbox
   workspace/
-    .gitkeep             # Agent's working folder for file operations
+    .gitkeep             # Agent's sandboxed working folder
   logs/
     .gitkeep             # Agent log storage
   tests/
     __init__.py          # Test suite package
     test_loop.py         # Mocked unit tests for agent loop and recovery
+    test_file_tools.py   # Unit and security tests for file tools & sandbox
   main.py                # Interactive terminal chat CLI
   requirements.txt       # Pinned project dependencies
   .env.example           # Example environment template
@@ -78,7 +80,7 @@ GEMINI_MODEL=gemini-2.5-flash
 *(Note: Always verify current model names in Google AI Studio, such as `gemini-2.5-flash` or `gemini-2.0-flash`.)*
 
 ### 6. Run Tests
-Verify the agent loop logic with mocked responses (no API key required):
+Verify the agent loop logic and file sandboxing with mocked responses:
 ```powershell
 pytest -v
 ```
@@ -91,8 +93,18 @@ python main.py
 Try asking:
 ```text
 You: What time is it?
+You: Create a file called notes.txt with a shopping list for apples and milk.
+You: Read the contents of notes.txt.
+You: What files are in the workspace?
 ```
-The agent will call the `get_time` tool, print token metrics, and output the answer!
+
+---
+
+## Workspace Containment & Security Model
+
+All file tools (`read_file`, `write_file`, `list_dir`) enforce strict directory sandboxing:
+- File paths are resolved to their canonical absolute paths and checked with `.is_relative_to(WORKSPACE_DIR)`.
+- Path traversal sequences (such as `../../Windows/System32` or absolute drive letters) are blocked automatically, returning a descriptive `ERROR` to the LLM without crashing the agent.
 
 ---
 
@@ -100,7 +112,7 @@ The agent will call the `get_time` tool, print token metrics, and output the ans
 
 - [x] **Phase 0: Project Setup** — Folder layout, virtualenv, dependencies, git tracking, neutral templates.
 - [x] **Phase 1: The Bare Agent Loop** — Provider-neutral interface, Gemini adapter, `get_time` tool, step logging, and loop limits.
-- [ ] **Phase 2: Local File Tools** — Reading, writing, and workspace containment.
+- [x] **Phase 2: Local File Tools** — Reading, writing, and workspace containment security.
 - [ ] **Phase 3: Guardrails & Human Approval** — Approvals for risky actions, execution safety.
 - [ ] **Phase 4: Shell Execution** — Safe command execution inside workspace.
 - [ ] **Phase 5: Memory & Persistence** — Conversation threads, SQLite session storage, context compaction.
