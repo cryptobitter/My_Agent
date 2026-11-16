@@ -42,6 +42,10 @@ LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "groq" if GROQ_API_KEY else "gemin
 raw_cloud_dir = os.getenv("CLOUD_SYNC_DIR", "G:/My Drive/MyAgent")
 CLOUD_SYNC_DIR: Path | None = Path(raw_cloud_dir) if raw_cloud_dir else None
 
+# Telegram Bot Configuration (Phase 6)
+TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_ALLOWED_USERS: str = os.getenv("TELEGRAM_ALLOWED_USERS", "")
+
 # Operational loop limits
 MAX_STEPS: int = 15
 MAX_OUTPUT_TOKENS: int = 4000

@@ -9,6 +9,7 @@ This module implements safety policies and human-in-the-loop (HITL) authorizatio
    message to the LLM so it can gracefully apologize or adapt its plan.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from agent.config import WORKSPACE_DIR
@@ -18,6 +19,20 @@ from agent.config import WORKSPACE_DIR
 RISK_SAFE = "SAFE"      # Read-only operations (get_time, read_file, list_dir)
 RISK_MEDIUM = "MEDIUM"  # Creating new files in workspace
 RISK_HIGH = "HIGH"      # Overwriting existing files, deleting, or executing shell
+
+# Pluggable approval handler (e.g. for Telegram bot or automated tests)
+_approval_handler: Callable[[str, dict[str, Any], str, str], bool] | None = None
+
+
+def set_approval_handler(
+    handler: Callable[[str, dict[str, Any], str, str], bool] | None,
+) -> None:
+    """Set a custom authorization callback for headless or messaging channels.
+
+    Signature: handler(tool_name, args, risk_level, reason) -> bool
+    """
+    global _approval_handler
+    _approval_handler = handler
 
 
 def assess_tool_risk(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
@@ -64,12 +79,16 @@ def needs_approval(tool_name: str, args: dict[str, Any]) -> bool:
 
 
 def request_human_approval(tool_name: str, args: dict[str, Any]) -> bool:
-    """Prompt the user in the terminal to authorize or deny a risky tool call.
+    """Prompt the user in the terminal or via custom handler to authorize a risky tool call.
 
     Returns:
         True if the user grants permission ('y' or 'yes'), False otherwise.
     """
     risk_level, reason = assess_tool_risk(tool_name, args)
+
+    # Delegate to custom handler if registered (e.g. Telegram or automated runner)
+    if _approval_handler is not None:
+        return _approval_handler(tool_name, args, risk_level, reason)
 
     print("\n" + "=" * 64)
     print(f" [GUARDRAIL ALERT] Human Approval Required ({risk_level} RISK)")

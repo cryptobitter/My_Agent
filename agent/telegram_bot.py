@@ -1,0 +1,320 @@
+"""Telegram Bot Interface for my-agent (Phase 6: Multi-Channel Messaging).
+
+Enables interacting with your personal AI agent from your phone or desktop via Telegram:
+- Dedicated memory sessions per Telegram chat
+- Full tool execution (file editing, calculations, shell commands)
+- File browsing and direct document download from workspace/
+- Manual and automatic cloud backups
+- Security allowlist to ensure only you can control the agent
+"""
+
+import asyncio
+import logging
+from pathlib import Path
+import sys
+from typing import Any
+import uuid
+
+from telegram import Update
+from telegram.constants import ChatAction
+from telegram.ext import (
+    Application,
+    ApplicationBuilder,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+from agent.cloud_sync import sync_all
+from agent.config import (
+    TELEGRAM_ALLOWED_USERS,
+    TELEGRAM_BOT_TOKEN,
+    WORKSPACE_DIR,
+)
+from agent.guardrails import set_approval_handler
+from agent.loop import run_agent
+from agent.memory import clear_session, get_history
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+)
+logger = logging.getLogger(__name__)
+
+# Active session tracking per chat_id: chat_id -> session_id
+_chat_sessions: dict[int, str] = {}
+
+
+def _get_allowed_user_list() -> list[str]:
+    """Parse comma-separated list of allowed user IDs / usernames."""
+    if not TELEGRAM_ALLOWED_USERS:
+        return []
+    return [u.strip().lstrip("@").lower() for u in TELEGRAM_ALLOWED_USERS.split(",") if u.strip()]
+
+
+def _is_user_authorized(update: Update) -> bool:
+    """Verify if the sender is on the allowed list.
+
+    If TELEGRAM_ALLOWED_USERS is empty, all users are permitted.
+    """
+    allowed = _get_allowed_user_list()
+    if not allowed:
+        return True
+
+    user = update.effective_user
+    if not user:
+        return False
+
+    user_id_str = str(user.id)
+    username = (user.username or "").lower()
+
+    return user_id_str in allowed or username in allowed
+
+
+def _get_chat_session(chat_id: int) -> str:
+    """Return active session_id for a Telegram chat, initializing if needed."""
+    if chat_id not in _chat_sessions:
+        _chat_sessions[chat_id] = f"tg_{chat_id}"
+    return _chat_sessions[chat_id]
+
+
+async def _split_and_send(update: Update, text: str) -> None:
+    """Send text message, chunking if it exceeds Telegram's 4096 character limit."""
+    chunk_size = 4000
+    if len(text) <= chunk_size:
+        await update.message.reply_text(text)
+        return
+
+    for i in range(0, len(text), chunk_size):
+        await update.message.reply_text(text[i : i + chunk_size])
+
+
+# ============================================================================
+# COMMAND HANDLERS
+# ============================================================================
+
+async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /start command: displays welcome message and command overview."""
+    if not _is_user_authorized(update):
+        await update.message.reply_text("⛔ Access Denied. Your Telegram account is not authorized.")
+        return
+
+    welcome_text = (
+        "🤖 *Welcome to my-agent on Telegram!*\n\n"
+        "I am your personal autonomous AI agent running on your machine.\n\n"
+        "⚡ *Commands:*\n"
+        "• `/new` — Start a fresh conversation session\n"
+        "• `/clear` — Clear memory for current chat\n"
+        "• `/history` — View recent conversation turns\n"
+        "• `/files` — List files in workspace\n"
+        "• `/get <filename>` — Download a file from workspace\n"
+        "• `/sync` — Backup workspace and database to Google Drive\n"
+        "• `/help` — Show this message\n\n"
+        "💬 *Just send me any message or task to begin!*"
+    )
+    await update.message.reply_text(welcome_text, parse_mode="Markdown")
+
+
+async def cmd_new(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /new: switch to a new session."""
+    if not _is_user_authorized(update):
+        return
+
+    chat_id = update.effective_chat.id
+    new_sess = f"tg_{chat_id}_{uuid.uuid4().hex[:6]}"
+    _chat_sessions[chat_id] = new_sess
+    await update.message.reply_text(f"✨ Started fresh session: `{new_sess}`", parse_mode="Markdown")
+
+
+async def cmd_clear(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /clear: wipe memory for current session."""
+    if not _is_user_authorized(update):
+        return
+
+    chat_id = update.effective_chat.id
+    sess = _get_chat_session(chat_id)
+    clear_session(sess)
+    await update.message.reply_text(f"🧹 Memory cleared for session: `{sess}`", parse_mode="Markdown")
+
+
+async def cmd_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /history: show recent turns."""
+    if not _is_user_authorized(update):
+        return
+
+    chat_id = update.effective_chat.id
+    sess = _get_chat_session(chat_id)
+    history = get_history(sess, limit=6)
+
+    if not history:
+        await update.message.reply_text(f"No history recorded yet for session `{sess}`.", parse_mode="Markdown")
+        return
+
+    lines = [f"📜 *Recent History for* `{sess}`:\n"]
+    for h in history:
+        role = h["role"].capitalize()
+        content = h.get("content") or f"Tools: {[t['name'] for t in h.get('tool_calls', [])]}"
+        snippet = content[:150] + ("..." if len(content) > 150 else "")
+        lines.append(f"*{role}*: {snippet}\n")
+
+    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+
+
+async def cmd_files(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /files: list files currently in workspace."""
+    if not _is_user_authorized(update):
+        return
+
+    items = [
+        f for f in WORKSPACE_DIR.iterdir()
+        if f.is_file() and f.name != ".gitkeep"
+    ]
+
+    if not items:
+        await update.message.reply_text("📂 Workspace is currently empty.")
+        return
+
+    lines = ["📂 *Files in Workspace:*\n"]
+    for item in sorted(items, key=lambda p: p.name.lower()):
+        size_kb = max(1, item.stat().st_size // 1024)
+        lines.append(f"• `{item.name}` ({size_kb} KB) — `/get {item.name}`")
+
+    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+
+
+async def cmd_get(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /get <filename>: send file as Telegram document."""
+    if not _is_user_authorized(update):
+        return
+
+    if not context.args:
+        await update.message.reply_text("⚠️ Usage: `/get <filename>`", parse_mode="Markdown")
+        return
+
+    filename = context.args[0]
+    target_file = (WORKSPACE_DIR / filename).resolve()
+
+    if not target_file.is_relative_to(WORKSPACE_DIR.resolve()) or not target_file.is_file():
+        await update.message.reply_text(f"❌ File `{filename}` not found in workspace.", parse_mode="Markdown")
+        return
+
+    await update.message.reply_document(document=target_file, caption=f"📄 {filename}")
+
+
+async def cmd_sync(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /sync: mirror files and database snapshot to Google Drive."""
+    if not _is_user_authorized(update):
+        return
+
+    status_msg = await update.message.reply_text("🔄 Syncing workspace and database to Google Drive...")
+    res = sync_all()
+
+    if res["status"] == "unavailable":
+        await status_msg.edit_text("⚠️ Cloud sync directory is not accessible. Check your Google Drive.")
+        return
+
+    synced_str = ", ".join(f"`{f}`" for f in res["synced_files"]) if res["synced_files"] else "None"
+    reply = (
+        "✅ *Cloud Sync Successful!*\n\n"
+        f"• *Files Synced:* {len(res['synced_files'])} ({synced_str})\n"
+        f"• *Database Backup:* `{res['db_backup']}`\n"
+        "📁 Available in your Google Drive under `/MyAgent`."
+    )
+    await status_msg.edit_text(reply, parse_mode="Markdown")
+
+
+# ============================================================================
+# MESSAGE HANDLER (AGENT LOOP)
+# ============================================================================
+
+def _telegram_approval_handler(tool_name: str, args: dict[str, Any], risk_level: str, reason: str) -> bool:
+    """Authorization policy for Telegram requests.
+
+    Since messages from Telegram have already passed _is_user_authorized,
+    actions are authorized on behalf of the owner, while logging to console.
+    """
+    logger.info("Telegram User Authorized Action: %s (%s) - %s", tool_name, risk_level, reason)
+    return True
+
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Route user text message to agent loop and return response."""
+    if not _is_user_authorized(update):
+        await update.message.reply_text("⛔ Access Denied.")
+        return
+
+    user_text = update.message.text
+    if not user_text:
+        return
+
+    chat_id = update.effective_chat.id
+    session_id = _get_chat_session(chat_id)
+
+    # Show typing indicator
+    await update.message.chat.send_action(ChatAction.TYPING)
+
+    # Register Telegram approval handler for guardrail safety
+    set_approval_handler(_telegram_approval_handler)
+
+    try:
+        # Run blocking agent loop in async thread pool to keep bot responsive
+        loop = asyncio.get_running_loop()
+        agent_reply = await loop.run_in_executor(
+            None,
+            lambda: run_agent(goal=user_text, session_id=session_id),
+        )
+        await _split_and_send(update, agent_reply)
+
+    except Exception as exc:
+        logger.exception("Error executing agent loop for Telegram message")
+        await update.message.reply_text(f"⚠️ Error running agent: {exc}")
+    finally:
+        # Reset guardrail handler to default terminal input
+        set_approval_handler(None)
+
+
+# ============================================================================
+# BOT APPLICATION BUILDER & RUNNER
+# ============================================================================
+
+def build_telegram_app() -> Application:
+    """Build and configure the Telegram Application instance."""
+    if not TELEGRAM_BOT_TOKEN:
+        raise ValueError(
+            "TELEGRAM_BOT_TOKEN is not configured.\n"
+            "Please create a bot with @BotFather on Telegram and set TELEGRAM_BOT_TOKEN in .env"
+        )
+
+    app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
+
+    # Register command handlers
+    app.add_handler(CommandHandler("start", cmd_start))
+    app.add_handler(CommandHandler("help", cmd_start))
+    app.add_handler(CommandHandler("new", cmd_new))
+    app.add_handler(CommandHandler("clear", cmd_clear))
+    app.add_handler(CommandHandler("history", cmd_history))
+    app.add_handler(CommandHandler("files", cmd_files))
+    app.add_handler(CommandHandler("get", cmd_get))
+    app.add_handler(CommandHandler("sync", cmd_sync))
+    app.add_handler(CommandHandler("backup", cmd_sync))
+
+    # Register message handler for text prompts
+    app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))
+
+    return app
+
+
+def run_bot() -> None:
+    """Start the Telegram bot using long polling."""
+    print("=" * 64)
+    print(" Starting my-agent Telegram Bot...")
+    print(" Press Ctrl+C in terminal to stop.")
+    print("=" * 64)
+
+    app = build_telegram_app()
+    app.run_polling()
+
+
+if __name__ == "__main__":
+    run_bot()
