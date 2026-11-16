@@ -11,6 +11,7 @@ from typing import Any
 from agent.config import MAX_STEPS, TOKEN_BUDGET
 from agent.guardrails import needs_approval, request_human_approval
 from agent.llm import LLMResponse, call_llm
+from agent.memory import compact_history, get_history, save_message
 from agent.tools import get_tool_schemas, run_tool
 
 # System prompt defining the identity, behavioral constraints, and instructions
@@ -24,19 +25,29 @@ Rules:
 """
 
 
-def run_agent(goal: str) -> str:
+def run_agent(goal: str, session_id: str | None = None) -> str:
     """Execute the agent loop to accomplish the specified user goal.
 
     Args:
         goal: The user query or task instruction.
+        session_id: Optional conversation session ID for persistent SQLite memory (Phase 5).
+                    If None, the agent runs in stateless mode for this turn.
 
     Returns:
         The final text answer from the agent, or a safety-limit warning.
     """
-    # 1. Initialize neutral conversation history with the user's goal
-    messages: list[dict[str, Any]] = [
-        {"role": "user", "content": goal}
-    ]
+    # 1. Load conversation history from SQLite memory if session_id is provided
+    if session_id:
+        past_history = get_history(session_id=session_id)
+        messages: list[dict[str, Any]] = compact_history(past_history, max_recent_messages=12)
+    else:
+        messages = []
+
+    # Append current user prompt and save to memory if session is active
+    user_msg: dict[str, Any] = {"role": "user", "content": goal}
+    messages.append(user_msg)
+    if session_id:
+        save_message(session_id=session_id, message=user_msg)
 
     tool_schemas = get_tool_schemas()
     total_tokens: int = 0
@@ -72,7 +83,7 @@ def run_agent(goal: str) -> str:
                 f"({total_tokens} > {TOKEN_BUDGET} tokens used)."
             )
 
-        # 3. Append assistant's reply to conversation history
+        # 3. Append assistant's reply to conversation history and memory
         assistant_msg: dict[str, Any] = {
             "role": "assistant",
             "content": response.text,
@@ -87,6 +98,8 @@ def run_agent(goal: str) -> str:
             ],
         }
         messages.append(assistant_msg)
+        if session_id:
+            save_message(session_id=session_id, message=assistant_msg)
 
         # 4. If no tools are requested, we have reached the final answer
         if not response.tool_calls:
@@ -109,26 +122,28 @@ def run_agent(goal: str) -> str:
                     denied_msg = (
                         f"USER_DENIED: The user denied permission to execute tool '{tc.name}'."
                     )
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc.id,
-                            "name": tc.name,
-                            "content": denied_msg,
-                        }
-                    )
+                    denied_turn: dict[str, Any] = {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "name": tc.name,
+                        "content": denied_msg,
+                    }
+                    messages.append(denied_turn)
+                    if session_id:
+                        save_message(session_id=session_id, message=denied_turn)
                     continue
 
             result = run_tool(name=tc.name, args=tc.args)
 
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "name": tc.name,
-                    "content": result,
-                }
-            )
+            tool_turn: dict[str, Any] = {
+                "role": "tool",
+                "tool_call_id": tc.id,
+                "name": tc.name,
+                "content": result,
+            }
+            messages.append(tool_turn)
+            if session_id:
+                save_message(session_id=session_id, message=tool_turn)
 
     # Reached step limit without concluding
     return f"Agent stopped: step limit reached ({MAX_STEPS} steps)."

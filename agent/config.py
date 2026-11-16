@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 BASE_DIR: Path = Path(__file__).resolve().parent.parent
 WORKSPACE_DIR: Path = BASE_DIR / "workspace"
 LOGS_DIR: Path = BASE_DIR / "logs"
+MEMORY_DB_PATH: Path = BASE_DIR / "memory.db"
 
 # Ensure workspace and logs directories exist on disk
 WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)

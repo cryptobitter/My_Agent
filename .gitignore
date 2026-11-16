@@ -16,6 +16,11 @@ __pycache__/
 # Logs
 logs/*.log
 
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
 # Keep directory markers
 !workspace/.gitkeep
 !logs/.gitkeep

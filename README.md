@@ -132,6 +132,11 @@ You: What files are in the workspace?
    - Automatically blocks destructive system commands (`format`, `shutdown`, etc.).
    - Always triggers Human-in-the-Loop approval before execution.
 
+5. **Persistent SQLite Memory & Compaction (Phase 5)**:
+   - Stores multi-turn conversations on disk in `memory.db` across CLI restarts.
+   - Session management (`/new`, `/clear`, `/history`, `/sessions`).
+   - Rolling context compactor summarizes older turns to preserve token limits while retaining full context.
+
 ---
 
 ## Project Roadmap / Phases
@@ -141,6 +146,6 @@ You: What files are in the workspace?
 - [x] **Phase 2: Local File Tools** — Reading, writing, and workspace containment security.
 - [x] **Phase 3: Guardrails & Human Approval** — Risk assessment, human confirmation for file writes, rejection recovery.
 - [x] **Phase 4: Shell Execution** — Sandboxed command runner with timeouts, safety blocklist, and human approval.
-- [ ] **Phase 5: Memory & Persistence** — Conversation threads, SQLite session storage, context compaction.
+- [x] **Phase 5: Memory & Persistence** — SQLite database, multi-turn recall, session threads, context compaction.
 - [ ] **Phase 6: Multi-Channel Messaging** — Telegram / Discord interface.
 - [ ] **Phase 7: Offline Ollama Support** — Provider routing without altering the agent loop.
