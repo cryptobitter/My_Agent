@@ -31,7 +31,11 @@ GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
-# LLM provider: 'groq' or 'gemini'
+# Ollama configuration (Local offline provider)
+OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "qwen2.5-coder:7b")
+
+# LLM provider: 'groq', 'gemini', or 'ollama'
 LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "groq" if GROQ_API_KEY else "gemini")
 
 # Operational loop limits
@@ -40,8 +44,9 @@ MAX_OUTPUT_TOKENS: int = 4000
 TOKEN_BUDGET: int = 50000
 
 # API Key validation
-if not GEMINI_API_KEY and not GROQ_API_KEY:
+if not GEMINI_API_KEY and not GROQ_API_KEY and LLM_PROVIDER != "ollama":
     raise ValueError(
         "No API key configured.\n"
-        "Please create a .env file and set GEMINI_API_KEY or GROQ_API_KEY."
+        "Please create a .env file and set GEMINI_API_KEY or GROQ_API_KEY, "
+        "or set LLM_PROVIDER=ollama for local offline use."
     )

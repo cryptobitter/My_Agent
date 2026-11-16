@@ -21,6 +21,8 @@ from agent.config import (
     GROQ_MODEL,
     LLM_PROVIDER,
     MAX_OUTPUT_TOKENS,
+    OLLAMA_BASE_URL,
+    OLLAMA_MODEL,
 )
 
 
@@ -248,6 +250,66 @@ def _call_gemini(
 
 
 # ============================================================================
+# OPENAI-COMPATIBLE HELPERS (Groq & Ollama)
+# ============================================================================
+
+def _format_openai_compatible_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """Format neutral tool declarations into standard OpenAI/Groq/Ollama tool specs."""
+    if not tools:
+        return None
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": t["name"],
+                "description": t.get("description", ""),
+                "parameters": t.get("parameters", {"type": "object", "properties": {}}),
+            },
+        }
+        for t in tools
+    ]
+
+
+def _format_openai_compatible_messages(
+    messages: list[dict[str, Any]], system_prompt: str
+) -> list[dict[str, Any]]:
+    """Format neutral messages into standard OpenAI/Groq/Ollama message dicts."""
+    formatted: list[dict[str, Any]] = [
+        {"role": "system", "content": system_prompt}
+    ]
+
+    for msg in messages:
+        role = msg["role"]
+        if role == "user":
+            formatted.append({"role": "user", "content": msg["content"]})
+        elif role == "assistant":
+            entry: dict[str, Any] = {"role": "assistant", "content": msg.get("content")}
+            if msg.get("tool_calls"):
+                entry["tool_calls"] = [
+                    {
+                        "id": tc.id if isinstance(tc, ToolCall) else tc["id"],
+                        "type": "function",
+                        "function": {
+                            "name": tc.name if isinstance(tc, ToolCall) else tc["name"],
+                            "arguments": json.dumps(
+                                tc.args if isinstance(tc, ToolCall) else tc.get("args", {})
+                            ),
+                        },
+                    }
+                    for tc in msg["tool_calls"]
+                ]
+            formatted.append(entry)
+        elif role == "tool":
+            formatted.append({
+                "role": "tool",
+                "tool_call_id": msg["tool_call_id"],
+                "content": str(msg["content"]),
+            })
+
+    return formatted
+
+
+# ============================================================================
 # GROQ ADAPTER (Ultra-fast, generous free tier)
 # ============================================================================
 
@@ -260,52 +322,8 @@ def _call_groq(
     from groq import Groq
 
     client = Groq(api_key=GROQ_API_KEY)
-
-    # Format tools for Groq/OpenAI function specification
-    groq_tools = None
-    if tools:
-        groq_tools = [
-            {
-                "type": "function",
-                "function": {
-                    "name": t["name"],
-                    "description": t.get("description", ""),
-                    "parameters": t.get("parameters", {"type": "object", "properties": {}}),
-                },
-            }
-            for t in tools
-        ]
-
-    # Prepend system instruction
-    groq_messages: list[dict[str, Any]] = [
-        {"role": "system", "content": system_prompt}
-    ]
-
-    for msg in messages:
-        role = msg["role"]
-        if role == "user":
-            groq_messages.append({"role": "user", "content": msg["content"]})
-        elif role == "assistant":
-            entry: dict[str, Any] = {"role": "assistant", "content": msg.get("content")}
-            if msg.get("tool_calls"):
-                entry["tool_calls"] = [
-                    {
-                        "id": tc.id if isinstance(tc, ToolCall) else tc["id"],
-                        "type": "function",
-                        "function": {
-                            "name": tc.name if isinstance(tc, ToolCall) else tc["name"],
-                            "arguments": json.dumps(tc.args if isinstance(tc, ToolCall) else tc.get("args", {})),
-                        },
-                    }
-                    for tc in msg["tool_calls"]
-                ]
-            groq_messages.append(entry)
-        elif role == "tool":
-            groq_messages.append({
-                "role": "tool",
-                "tool_call_id": msg["tool_call_id"],
-                "content": str(msg["content"]),
-            })
+    groq_tools = _format_openai_compatible_tools(tools)
+    groq_messages = _format_openai_compatible_messages(messages, system_prompt)
 
     kwargs: dict[str, Any] = {
         "model": GROQ_MODEL,
@@ -343,6 +361,81 @@ def _call_groq(
 
 
 # ============================================================================
+# OLLAMA ADAPTER (100% Local, Offline, No Keys Needed)
+# ============================================================================
+
+def _call_ollama(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    system_prompt: str,
+) -> LLMResponse:
+    """Call local Ollama server using standard library urllib."""
+    import urllib.error
+    import urllib.request
+
+    endpoint = f"{OLLAMA_BASE_URL.rstrip('/')}/v1/chat/completions"
+    payload: dict[str, Any] = {
+        "model": OLLAMA_MODEL,
+        "messages": _format_openai_compatible_messages(messages, system_prompt),
+        "stream": False,
+    }
+    formatted_tools = _format_openai_compatible_tools(tools)
+    if formatted_tools:
+        payload["tools"] = formatted_tools
+
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        endpoint,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as exc:
+        raise RuntimeError(
+            f"Could not connect to local Ollama server at {OLLAMA_BASE_URL}.\n"
+            f"Please ensure Ollama is installed and running ('ollama serve' or Ollama tray app).\n"
+            f"Error details: {exc}"
+        ) from exc
+
+    choice = body["choices"][0]
+    choice_msg = choice.get("message", {})
+
+    tool_calls: list[ToolCall] = []
+    if choice_msg.get("tool_calls"):
+        for tc in choice_msg["tool_calls"]:
+            call_id = tc.get("id") or f"call_{uuid.uuid4().hex[:8]}"
+            fn = tc.get("function", {})
+            fn_name = fn.get("name", "")
+            raw_args = fn.get("arguments", {})
+            if isinstance(raw_args, str):
+                try:
+                    fn_args = json.loads(raw_args) if raw_args else {}
+                except Exception:
+                    fn_args = {}
+            elif isinstance(raw_args, dict):
+                fn_args = raw_args
+            else:
+                fn_args = {}
+            tool_calls.append(ToolCall(id=call_id, name=fn_name, args=fn_args))
+
+    usage = body.get("usage", {})
+    input_tokens = usage.get("prompt_tokens", 0)
+    output_tokens = usage.get("completion_tokens", 0)
+
+    return LLMResponse(
+        text=choice_msg.get("content"),
+        tool_calls=tool_calls,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        finish_reason=str(choice.get("finish_reason", "UNKNOWN")),
+    )
+
+
+# ============================================================================
 # MAIN DISPATCHER
 # ============================================================================
 
@@ -351,11 +444,14 @@ def call_llm(
     tools: list[dict[str, Any]],
     system_prompt: str,
 ) -> LLMResponse:
-    """Call the active LLM provider (Groq or Gemini).
+    """Call the active LLM provider (Ollama, Groq, or Gemini).
 
     If the primary provider is Gemini and hits quota exhaustion, it will
     automatically fall back to Groq if GROQ_API_KEY is configured.
     """
+    if LLM_PROVIDER == "ollama":
+        return _call_ollama(messages, tools, system_prompt)
+
     if LLM_PROVIDER == "groq" and GROQ_API_KEY:
         return _call_groq(messages, tools, system_prompt)
 
