@@ -27,8 +27,8 @@ GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
 
 # Operational loop limits
 MAX_STEPS: int = 15
-MAX_OUTPUT_TOKENS: int = 1000
-TOKEN_BUDGET: int = 30000
+MAX_OUTPUT_TOKENS: int = 4000
+TOKEN_BUDGET: int = 50000
 
 # Gemini API Key validation
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
