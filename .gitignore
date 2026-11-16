@@ -1,0 +1,21 @@
+# Environment variables and secrets
+.env
+
+# Virtual environment
+.venv/
+
+# Python bytecode and caches
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Test caches
+.pytest_cache/
+
+# Logs
+logs/*.log
+
+# Keep directory markers
+!workspace/.gitkeep
+!logs/.gitkeep

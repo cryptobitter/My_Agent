@@ -1,0 +1,240 @@
+"""Provider-neutral LLM interface for my-agent.
+
+This module isolates all provider-specific code (currently Google Gemini).
+The rest of the codebase (loop.py, tools, main.py) only interacts with
+the provider-neutral message dicts, ToolCall, and LLMResponse dataclasses.
+"""
+
+from dataclasses import dataclass, field
+import time
+from typing import Any
+import uuid
+
+from google import genai
+from google.genai import errors, types
+
+from agent.config import GEMINI_API_KEY, GEMINI_MODEL, MAX_OUTPUT_TOKENS
+
+
+# ============================================================================
+# NEUTRAL DATA FORMATS
+# Used across the entire agent codebase.
+# ============================================================================
+
+@dataclass
+class ToolCall:
+    """Represents a tool invocation requested by the model."""
+    id: str
+    name: str
+    args: dict[str, Any]
+
+
+@dataclass
+class LLMResponse:
+    """Normalized response returned by any LLM provider."""
+    text: str | None
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    finish_reason: str = "UNKNOWN"
+
+
+# Module-level Gemini client cache
+_client: genai.Client | None = None
+
+
+def _get_gemini_client() -> genai.Client:
+    """Return a singleton instance of the Gemini API client."""
+    global _client
+    if _client is None:
+        _client = genai.Client(api_key=GEMINI_API_KEY)
+    return _client
+
+
+def _convert_neutral_messages_to_gemini(messages: list[dict[str, Any]]) -> list[types.Content]:
+    """Convert neutral message dictionaries to Gemini's types.Content objects.
+
+    Neutral Message Formats:
+    - User: {"role": "user", "content": str}
+    - Assistant: {"role": "assistant", "content": str | None, "tool_calls": [...]}
+    - Tool: {"role": "tool", "tool_call_id": str, "name": str, "content": str}
+
+    Gemini Format:
+    - User content has role "user".
+    - Assistant content has role "model", containing text and/or function_call parts.
+    - Tool results are represented as function_response parts within a "user" role turn.
+    """
+    contents: list[types.Content] = []
+
+    for msg in messages:
+        role = msg["role"]
+
+        if role == "user":
+            content_part = types.Part.from_text(text=msg["content"])
+            contents.append(types.Content(role="user", parts=[content_part]))
+
+        elif role == "assistant":
+            parts: list[types.Part] = []
+            if msg.get("content"):
+                parts.append(types.Part.from_text(text=msg["content"]))
+
+            for tc in msg.get("tool_calls", []):
+                name = tc.name if isinstance(tc, ToolCall) else tc["name"]
+                args = tc.args if isinstance(tc, ToolCall) else (tc.get("args") or {})
+                parts.append(types.Part.from_function_call(name=name, args=args))
+
+            contents.append(types.Content(role="model", parts=parts))
+
+        elif role == "tool":
+            tool_part = types.Part.from_function_response(
+                name=msg["name"],
+                response={"content": msg["content"]},
+            )
+
+            if contents and contents[-1].role == "user" and all(
+                p.function_response is not None for p in contents[-1].parts
+            ):
+                contents[-1].parts.append(tool_part)
+            else:
+                contents.append(types.Content(role="user", parts=[tool_part]))
+
+        else:
+            raise ValueError(f"Unsupported neutral message role: {role}")
+
+    return contents
+
+
+def _convert_neutral_tools_to_gemini(tools: list[dict[str, Any]]) -> list[types.Tool] | None:
+    """Convert neutral JSON-schema tool declarations to Gemini types.Tool."""
+    if not tools:
+        return None
+
+    declarations = []
+    for tool_schema in tools:
+        declarations.append(
+            types.FunctionDeclaration(
+                name=tool_schema["name"],
+                description=tool_schema.get("description", ""),
+                parameters=tool_schema.get("parameters", {"type": "object", "properties": {}}),
+            )
+        )
+    return [types.Tool(function_declarations=declarations)]
+
+
+def call_llm(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    system_prompt: str,
+) -> LLMResponse:
+    """Call the LLM with neutral messages and tool schemas, returning an LLMResponse.
+
+    ==========================================================================
+    ARCHITECTURAL NOTE FOR FUTURE PHASES:
+    In Phase 7, an offline Ollama model will plug into this function.
+    Because the agent loop in `loop.py` strictly relies on neutral formats
+    (ToolCall, LLMResponse, and neutral message dicts), swapping or branching
+    to Ollama will happen entirely inside this function without altering
+    `loop.py` or `tools/`.
+    ==========================================================================
+    """
+    # 1. Convert neutral messages and tools to Gemini's format
+    gemini_contents = _convert_neutral_messages_to_gemini(messages)
+    gemini_tools = _convert_neutral_tools_to_gemini(tools)
+
+    # 2. Build Gemini generation configuration
+    config = types.GenerateContentConfig(
+        system_instruction=system_prompt,
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+        tools=gemini_tools,
+        automatic_function_calling=(
+            types.AutomaticFunctionCallingConfig(disable=True)
+            if gemini_tools
+            else None
+        ),
+    )
+
+    client = _get_gemini_client()
+
+    # 3. Call the API with automatic retry and backoff on rate-limits/network errors
+    max_retries = 3
+    backoff_seconds = 2.0
+    last_error: Exception | None = None
+
+    for attempt in range(1, max_retries + 1):
+        try:
+            response = client.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=gemini_contents,
+                config=config,
+            )
+            break
+        except errors.APIError as exc:
+            last_error = exc
+            is_rate_limit = getattr(exc, "code", None) == 429 or "RESOURCE_EXHAUSTED" in str(exc)
+            is_server_error = isinstance(exc, errors.ServerError) or (
+                getattr(exc, "code", 0) is not None and exc.code >= 500
+            )
+
+            if (is_rate_limit or is_server_error) and attempt < max_retries:
+                time.sleep(backoff_seconds * attempt)
+                continue
+
+            raise RuntimeError(
+                f"Gemini API returned an error (attempt {attempt}/{max_retries}): {exc}"
+            ) from exc
+
+        except (ConnectionError, TimeoutError, OSError) as exc:
+            last_error = exc
+            if attempt < max_retries:
+                time.sleep(backoff_seconds * attempt)
+                continue
+
+            raise RuntimeError(
+                f"Network failure while contacting Gemini API (attempt {attempt}/{max_retries}): {exc}"
+            ) from exc
+    else:
+        raise RuntimeError(
+            f"Failed to communicate with Gemini API after {max_retries} attempts: {last_error}"
+        )
+
+    # 4. Parse the Gemini response back into our neutral LLMResponse format
+    text: str | None = None
+    tool_calls: list[ToolCall] = []
+    finish_reason: str = "UNKNOWN"
+
+    if response.candidates:
+        candidate = response.candidates[0]
+        if candidate.finish_reason:
+            finish_reason = str(candidate.finish_reason)
+
+        if candidate.content and candidate.content.parts:
+            text_chunks: list[str] = []
+            for part in candidate.content.parts:
+                if part.text:
+                    text_chunks.append(part.text)
+                if part.function_call:
+                    call_id = f"call_{uuid.uuid4().hex[:8]}"
+                    tool_calls.append(
+                        ToolCall(
+                            id=call_id,
+                            name=part.function_call.name,
+                            args=dict(part.function_call.args or {}),
+                        )
+                    )
+            if text_chunks:
+                text = "".join(text_chunks)
+
+    # Extract token usage from metadata
+    input_tokens = 0
+    output_tokens = 0
+    if response.usage_metadata:
+        input_tokens = response.usage_metadata.prompt_token_count or 0
+        output_tokens = response.usage_metadata.candidates_token_count or 0
+
+    return LLMResponse(
+        text=text,
+        tool_calls=tool_calls,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        finish_reason=finish_reason,
+    )

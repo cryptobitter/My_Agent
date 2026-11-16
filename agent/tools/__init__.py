@@ -1,0 +1,47 @@
+"""Tool registry module for my-agent.
+
+Maintains available tools, provides their schemas to the LLM,
+and safely executes tools without crashing the agent loop.
+"""
+
+from typing import Any, Callable
+from agent.tools.get_time import GET_TIME_SCHEMA, get_time
+
+# Central registry of all tools available to the agent.
+# Maps tool name to its executable function and neutral schema dict.
+REGISTRY: dict[str, dict[str, Any]] = {
+    "get_time": {
+        "function": get_time,
+        "schema": GET_TIME_SCHEMA,
+    }
+}
+
+
+def get_tool_schemas() -> list[dict]:
+    """Return a list of neutral JSON schemas for all registered tools."""
+    return [tool["schema"] for tool in REGISTRY.values()]
+
+
+def run_tool(name: str, args: dict[str, Any]) -> str:
+    """Execute a registered tool by name with arguments.
+
+    Safety:
+    This function will NEVER raise an exception to crash the agent loop.
+    Unknown tools, argument mismatches, or runtime errors are caught and
+    returned as descriptive error strings, allowing the LLM to inspect
+    the failure and self-correct.
+    """
+    if name not in REGISTRY:
+        return f"ERROR: Unknown tool '{name}'. Available tools: {list(REGISTRY.keys())}"
+
+    tool_entry = REGISTRY[name]
+    func: Callable = tool_entry["function"]
+
+    try:
+        # Pass arguments as keyword parameters if provided, else call without arguments
+        result = func(**args) if args else func()
+        return str(result)
+    except TypeError as exc:
+        return f"ERROR: Invalid arguments provided for tool '{name}': {exc}"
+    except Exception as exc:
+        return f"ERROR: Exception occurred while running tool '{name}': {exc}"
