@@ -27,6 +27,7 @@ class ToolCall:
     id: str
     name: str
     args: dict[str, Any]
+    thought_signature: Any = None
 
 
 @dataclass
@@ -81,7 +82,18 @@ def _convert_neutral_messages_to_gemini(messages: list[dict[str, Any]]) -> list[
             for tc in msg.get("tool_calls", []):
                 name = tc.name if isinstance(tc, ToolCall) else tc["name"]
                 args = tc.args if isinstance(tc, ToolCall) else (tc.get("args") or {})
-                parts.append(types.Part.from_function_call(name=name, args=args))
+                call_id = tc.id if isinstance(tc, ToolCall) else tc.get("id")
+                thought_sig = (
+                    getattr(tc, "thought_signature", None)
+                    if isinstance(tc, ToolCall)
+                    else tc.get("thought_signature")
+                )
+                parts.append(
+                    types.Part(
+                        function_call=types.FunctionCall(name=name, args=args, id=call_id),
+                        thought_signature=thought_sig,
+                    )
+                )
 
             contents.append(types.Content(role="model", parts=parts))
 
@@ -183,7 +195,7 @@ def call_llm(
                 f"Gemini API returned an error (attempt {attempt}/{max_retries}): {exc}"
             ) from exc
 
-        except (ConnectionError, TimeoutError, OSError) as exc:
+        except (ConnectionError, TimeoutError, OSError, Exception) as exc:
             last_error = exc
             if attempt < max_retries:
                 time.sleep(backoff_seconds * attempt)
@@ -213,12 +225,13 @@ def call_llm(
                 if part.text:
                     text_chunks.append(part.text)
                 if part.function_call:
-                    call_id = f"call_{uuid.uuid4().hex[:8]}"
+                    call_id = getattr(part.function_call, "id", None) or f"call_{uuid.uuid4().hex[:8]}"
                     tool_calls.append(
                         ToolCall(
                             id=call_id,
                             name=part.function_call.name,
                             args=dict(part.function_call.args or {}),
+                            thought_signature=getattr(part, "thought_signature", None),
                         )
                     )
             if text_chunks:

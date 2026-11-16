@@ -21,9 +21,9 @@ LOGS_DIR.mkdir(parents=True, exist_ok=True)
 load_dotenv(dotenv_path=BASE_DIR / ".env")
 
 # LLM model selection
-# Student note: Always check current model names in Google AI Studio
-# (e.g., 'gemini-2.5-flash', 'gemini-2.0-flash').
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+# Note: Check current model names in Google AI Studio
+# (e.g., 'gemini-3.5-flash', 'gemini-3.7-flash').
+GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
 
 # Operational loop limits
 MAX_STEPS: int = 15

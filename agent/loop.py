@@ -75,7 +75,12 @@ def run_agent(goal: str) -> str:
             "role": "assistant",
             "content": response.text,
             "tool_calls": [
-                {"id": tc.id, "name": tc.name, "args": tc.args}
+                {
+                    "id": tc.id,
+                    "name": tc.name,
+                    "args": tc.args,
+                    "thought_signature": getattr(tc, "thought_signature", None),
+                }
                 for tc in response.tool_calls
             ],
         }
