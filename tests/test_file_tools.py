@@ -109,6 +109,7 @@ def test_agent_loop_with_file_tool(monkeypatch):
             )
 
     monkeypatch.setattr(agent.loop, "call_llm", fake_call_llm)
+    monkeypatch.setattr(agent.loop, "request_human_approval", lambda tool_name, args: True)
 
     result = run_agent("Save a note for me")
     assert call_count == 2

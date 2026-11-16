@@ -1,9 +1,102 @@
-"""Guardrails and Safety Module (Placeholder for Phase 2/3).
+"""Guardrails and Human Approval Module (Phase 3).
 
-In Phase 2 and Phase 3, this module will enforce safety guardrails:
-- Tool execution permissions and user approvals (e.g., prompt user before writing files or running shell commands).
-- Input/output sanitization and validation.
-- Rate limiting and policy enforcement.
-
-Currently, this is a placeholder with no runtime logic.
+This module implements safety policies and human-in-the-loop (HITL) authorization:
+1. Risk Assessment: Evaluates whether a requested tool call is safe (read-only)
+   or risky (mutates filesystem, overwrites data, or executes system commands).
+2. Human-in-the-Loop Approval: Prompts the user in the terminal for confirmation
+   before executing potentially destructive actions.
+3. Safe Rejection Recovery: If the user denies permission, returns a structured
+   message to the LLM so it can gracefully apologize or adapt its plan.
 """
+
+from pathlib import Path
+from typing import Any
+from agent.config import WORKSPACE_DIR
+
+
+# Define risk tiers for tools
+RISK_SAFE = "SAFE"      # Read-only operations (get_time, read_file, list_dir)
+RISK_MEDIUM = "MEDIUM"  # Creating new files in workspace
+RISK_HIGH = "HIGH"      # Overwriting existing files, deleting, or executing shell
+
+
+def assess_tool_risk(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
+    """Classify the risk level of a tool call and return a human-readable reason.
+
+    Returns:
+        tuple of (risk_level, reason_description)
+    """
+    if tool_name in ("get_time", "read_file", "list_dir"):
+        return RISK_SAFE, "Read-only inspection operation."
+
+    if tool_name == "write_file":
+        rel_path = args.get("path", "")
+        clean_path = rel_path.lstrip("\\/") if rel_path else "."
+        target_path = (WORKSPACE_DIR / clean_path).resolve()
+
+        if target_path.exists():
+            return RISK_HIGH, f"Overwrites existing file '{rel_path}'."
+        return RISK_MEDIUM, f"Creates new file '{rel_path}' in workspace."
+
+    # Unknown or future tools default to HIGH risk for safety
+    return RISK_HIGH, f"Unknown or unclassified tool '{tool_name}'."
+
+
+def needs_approval(tool_name: str, args: dict[str, Any]) -> bool:
+    """Determine whether a tool invocation requires explicit human authorization.
+
+    Policy:
+    - If a tool is not registered, do not prompt (run_tool handles unknown tools safely).
+    - SAFE tools (read-only) run automatically without interrupting the user.
+    - MEDIUM & HIGH risk tools (e.g., file writes/overwrites) require confirmation.
+    """
+    from agent.tools import REGISTRY
+
+    if tool_name not in REGISTRY:
+        return False
+
+    risk_level, _ = assess_tool_risk(tool_name, args)
+    return risk_level in (RISK_MEDIUM, RISK_HIGH)
+
+
+def request_human_approval(tool_name: str, args: dict[str, Any]) -> bool:
+    """Prompt the user in the terminal to authorize or deny a risky tool call.
+
+    Returns:
+        True if the user grants permission ('y' or 'yes'), False otherwise.
+    """
+    risk_level, reason = assess_tool_risk(tool_name, args)
+
+    print("\n" + "=" * 64)
+    print(f" [GUARDRAIL ALERT] Human Approval Required ({risk_level} RISK)")
+    print("=" * 64)
+    print(f" Tool:   {tool_name}")
+    print(f" Reason: {reason}")
+
+    # Display preview of arguments if writing content
+    if tool_name == "write_file":
+        path = args.get("path", "")
+        content = args.get("content", "")
+        preview_lines = content.strip().splitlines()[:4]
+        preview_text = "\n".join(f"   | {line}" for line in preview_lines)
+        if len(content.strip().splitlines()) > 4:
+            preview_text += "\n   | ... (truncated)"
+        print(f" Target: workspace/{path}")
+        print(" Preview:")
+        print(preview_text)
+
+    print("-" * 64)
+
+    try:
+        choice = input(" Authorize this action? [y/N]: ").strip().lower()
+        is_approved = choice in ("y", "yes")
+    except (KeyboardInterrupt, EOFError):
+        # Treat interrupt or closed input as rejection
+        is_approved = False
+
+    if is_approved:
+        print(" -> Authorized by user. Executing tool...\n")
+    else:
+        print(" -> Denied by user. Cancelling tool execution.\n")
+
+    return is_approved

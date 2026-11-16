@@ -9,6 +9,7 @@ Implements the fundamental observe-think-act reasoning cycle:
 
 from typing import Any
 from agent.config import MAX_STEPS, TOKEN_BUDGET
+from agent.guardrails import needs_approval, request_human_approval
 from agent.llm import LLMResponse, call_llm
 from agent.tools import get_tool_schemas, run_tool
 
@@ -98,12 +99,25 @@ def run_agent(goal: str) -> str:
 
         # 5. Otherwise, execute each requested tool and append results to history
         for tc in response.tool_calls:
-            # =================================================================
-            # TODO (Phase 3): Human Approval and Guardrail Checks.
-            # Insert guardrail validation here (from agent.guardrails).
-            # For sensitive operations (e.g. file writing or shell execution),
-            # prompt the user for confirmation before calling run_tool.
-            # =================================================================
+            # Phase 3: Human Approval & Guardrail Check
+            # Check if this tool invocation poses risk (e.g. mutating files).
+            if needs_approval(tool_name=tc.name, args=tc.args):
+                is_approved = request_human_approval(tool_name=tc.name, args=tc.args)
+                if not is_approved:
+                    # Provide feedback to the LLM that the user declined permission
+                    denied_msg = (
+                        f"USER_DENIED: The user denied permission to execute tool '{tc.name}'."
+                    )
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "name": tc.name,
+                            "content": denied_msg,
+                        }
+                    )
+                    continue
+
             result = run_tool(name=tc.name, args=tc.args)
 
             messages.append(

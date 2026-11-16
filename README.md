@@ -100,11 +100,31 @@ You: What files are in the workspace?
 
 ---
 
-## Workspace Containment & Security Model
+## Workspace Containment & Guardrails Security Model
 
-All file tools (`read_file`, `write_file`, `list_dir`) enforce strict directory sandboxing:
-- File paths are resolved to their canonical absolute paths and checked with `.is_relative_to(WORKSPACE_DIR)`.
-- Path traversal sequences (such as `../../Windows/System32` or absolute drive letters) are blocked automatically, returning a descriptive `ERROR` to the LLM without crashing the agent.
+1. **Path Traversal Protection**:
+   - All file tools (`read_file`, `write_file`, `list_dir`) strictly check `.is_relative_to(WORKSPACE_DIR)` on the canonical path.
+   - Any attempt to escape the workspace via `../` or absolute system paths is rejected.
+
+2. **Human-in-the-Loop Guardrails (Phase 3)**:
+   - **SAFE** operations (`get_time`, `read_file`, `list_dir`) execute automatically.
+   - **MUTATING** operations (`write_file`, overwriting files) pause the agent and prompt you for approval in the terminal:
+     ```text
+     ================================================================
+      [GUARDRAIL ALERT] Human Approval Required (HIGH RISK)
+     ================================================================
+      Tool:   write_file
+      Reason: Overwrites existing file 'app.py'.
+      Target: workspace/app.py
+      Preview:
+        | def main(): ...
+     ----------------------------------------------------------------
+      Authorize this action? [y/N]:
+     ```
+   - If denied (`n`), a `USER_DENIED` message is sent back into the conversation turn so the LLM knows you declined and can suggest an alternative without crashing.
+
+3. **Smart Rate-Limit Recovery**:
+   - Automatically detects free-tier quota limits (HTTP 429) and pauses gracefully (10s backoff) to allow the quota window to reset without aborting your conversation.
 
 ---
 
@@ -113,7 +133,7 @@ All file tools (`read_file`, `write_file`, `list_dir`) enforce strict directory 
 - [x] **Phase 0: Project Setup** — Folder layout, virtualenv, dependencies, git tracking, neutral templates.
 - [x] **Phase 1: The Bare Agent Loop** — Provider-neutral interface, Gemini adapter, `get_time` tool, step logging, and loop limits.
 - [x] **Phase 2: Local File Tools** — Reading, writing, and workspace containment security.
-- [ ] **Phase 3: Guardrails & Human Approval** — Approvals for risky actions, execution safety.
+- [x] **Phase 3: Guardrails & Human Approval** — Risk assessment, human confirmation for file writes, rejection recovery.
 - [ ] **Phase 4: Shell Execution** — Safe command execution inside workspace.
 - [ ] **Phase 5: Memory & Persistence** — Conversation threads, SQLite session storage, context compaction.
 - [ ] **Phase 6: Multi-Channel Messaging** — Telegram / Discord interface.

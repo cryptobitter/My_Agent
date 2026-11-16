@@ -187,7 +187,16 @@ def call_llm(
                 getattr(exc, "code", 0) is not None and exc.code >= 500
             )
 
-            if (is_rate_limit or is_server_error) and attempt < max_retries:
+            if is_rate_limit and attempt < max_retries:
+                rate_limit_wait = 10.0 * attempt
+                print(
+                    f"\n[Rate Limit Notice] Gemini free-tier quota reached (attempt {attempt}/{max_retries}). "
+                    f"Pausing {int(rate_limit_wait)}s to allow quota window to reset..."
+                )
+                time.sleep(rate_limit_wait)
+                continue
+
+            if is_server_error and attempt < max_retries:
                 time.sleep(backoff_seconds * attempt)
                 continue
 
