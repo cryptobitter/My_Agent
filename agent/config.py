@@ -38,6 +38,10 @@ OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "qwen2.5-coder:7b")
 # LLM provider: 'groq', 'gemini', or 'ollama'
 LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "groq" if GROQ_API_KEY else "gemini")
 
+# Cloud storage & backup configuration (Google Drive / Cloud path)
+raw_cloud_dir = os.getenv("CLOUD_SYNC_DIR", "G:/My Drive/MyAgent")
+CLOUD_SYNC_DIR: Path | None = Path(raw_cloud_dir) if raw_cloud_dir else None
+
 # Operational loop limits
 MAX_STEPS: int = 15
 MAX_OUTPUT_TOKENS: int = 4000

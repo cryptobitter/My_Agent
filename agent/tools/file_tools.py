@@ -65,6 +65,14 @@ def write_file(path: str, content: str) -> str:
         # Automatically create any parent directories if they don't exist yet
         target_path.parent.mkdir(parents=True, exist_ok=True)
         target_path.write_text(content, encoding="utf-8")
+
+        # Automatically mirror to cloud storage if enabled
+        try:
+            from agent.cloud_sync import sync_workspace_file
+            sync_workspace_file(target_path)
+        except Exception:
+            pass
+
         return f"Successfully wrote {len(content)} characters to '{path}'."
     except Exception as exc:
         return f"ERROR: Failed to write to file '{path}': {exc}"

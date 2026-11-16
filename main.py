@@ -23,7 +23,7 @@ def main() -> None:
 
     print("=" * 64)
     print(" Welcome to my-agent (Phase 5: Persistent Memory Enabled)")
-    print(" Commands: /new (new chat), /clear, /history, /sessions, exit")
+    print(" Commands: /new, /clear, /history, /sessions, /sync, exit")
     print(f" Active Session: {current_session}")
     print("=" * 64)
 
@@ -37,8 +37,27 @@ def main() -> None:
             # Command handling
             cmd = user_input.lower()
             if cmd in ("exit", "quit"):
+                try:
+                    from agent.cloud_sync import sync_all
+                    sync_all()
+                except Exception:
+                    pass
                 print("Goodbye!")
                 break
+
+            if cmd in ("/sync", "/backup"):
+                from agent.cloud_sync import sync_all
+                print("Syncing workspace and database to cloud storage...")
+                result = sync_all()
+                if result["status"] == "unavailable":
+                    print("Cloud sync directory is not accessible. Check your Google Drive.")
+                else:
+                    synced = result["synced_files"]
+                    files_str = ", ".join(synced) if synced else "None"
+                    print("Cloud sync completed successfully:")
+                    print(f"  - Files synced: {len(synced)} ({files_str})")
+                    print(f"  - Database backup: {result['db_backup']}")
+                continue
 
             if cmd == "/new":
                 current_session = f"session_{uuid.uuid4().hex[:6]}"
