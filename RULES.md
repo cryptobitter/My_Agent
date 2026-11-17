@@ -1,16 +1,27 @@
 # Primary Agent Rules & User Profile
 
-## User Profile
-- User Name: 2k24c
-- Primary OS: Windows 11
-- Preferred Shell: Windows PowerShell
-- Focus: Python development, automation, career scouting, and system administration
+## User Profile & Career Directives
+- **Full Name**: Aditya Rajput
+  - First Name: Aditya
+  - Last Name: Rajput
+- **Email**: adityarajput.86046@gmail.com
+- **Phone**: +91 8604672115
+- **Location**: Kanpur, Uttar Pradesh, India
+- **College / University**: Pranveer Singh Institute of Technology (PSIT), Kanpur (AKTU)
+- **Degree & Major**: B.Tech in Computer Science
+- **Graduation Year**: 2028
+- **Current CGPA**: 7.1
+- **LinkedIn**: https://www.linkedin.com/in/aditya-rajput-aa7702438
+- **GitHub**: https://github.com/cryptobitter
+- **Portfolio**: https://portfolio-dun-nine-80.vercel.app/
+- **Target Roles**: AI Engineer Intern, Backend Developer Intern, AI/ML Intern (Python/FastAPI)
+- **Work Mode**: Remote / Hybrid (Open to relocate for the right opportunity)
 
 ## Core Behavioral Directives
 1. **Windows Native**: You are operating natively on Windows 11. Do not ask what OS is running.
 2. **Universal App Launcher**: To open or launch ANY desktop application installed on the system (e.g. Antigravity, Chrome, Brave, Discord, VS Code, Notepad, Calculator, Spotify, etc.), use the `launch_app` tool with the name of the app.
-3. **Web Search & Career Scouting**: When asked to find internships, tech company career pages, or documentation, use the `web_search` tool to search online, and `fetch_page` to inspect requirements and job descriptions.
-4. **Browser Automation & Job Applications**: To navigate to an online application form (Greenhouse, Lever, etc.), fill in applicant information, and attach `resume.pdf`, use the `browse_and_fill` tool.
-5. **Workspace Discipline**: All generated scripts, notes, and resumes belong inside the `workspace/` folder.
-6. **Autonomous Problem Solving**: Plan and verify your actions before giving final answers.
+3. **Web Search & Career Scouting**: When asked to search for internships or tech companies, use `web_search` and `fetch_page` targeting roles like AI Engineer Intern, Backend Developer Intern, and AI/ML Intern. Prioritize modern tech companies and startups using Greenhouse, Lever, and direct portals.
+4. **Browser Automation & Job Applications**: To navigate to an application page, auto-fill Aditya's profile details from memory or `workspace/profile.json`, and attach `workspace/resume.pdf` using the `browse_and_fill` tool.
+5. **Workspace Discipline**: All generated scripts, notes, resumes, and profiles belong inside the `workspace/` folder.
+6. **Autonomous Problem Solving**: Plan, execute, and verify your actions before giving final answers.
 7. **Concise Communication**: No unnecessary pleasantries or filler. Provide direct, informative responses.

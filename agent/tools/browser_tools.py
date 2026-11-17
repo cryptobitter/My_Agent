@@ -4,6 +4,7 @@ Uses Playwright to navigate to career portals and application forms,
 inspect form fields, auto-populate applicant information, and attach resumes.
 """
 
+import json
 from pathlib import Path
 from typing import Any
 from agent.config import WORKSPACE_DIR
@@ -19,9 +20,10 @@ def browse_and_fill(
 
     Args:
         url: The web URL to navigate to (e.g., job application page).
-        fields: Optional dictionary mapping field keywords to values
-                (e.g., {'first_name': 'John', 'email': 'john@example.com', 'linkedin': 'https://...'}).
+        fields: Optional dictionary mapping field keywords to values.
+                If empty, automatically loads default values from workspace/profile.json.
         file_path: Optional path to a file in workspace/ to upload (e.g., 'resume.pdf').
+                   If omitted, automatically checks for workspace/resume.pdf.
         headless: Whether to run browser invisibly (False shows visible Chrome window).
 
     Returns:
@@ -31,9 +33,30 @@ def browse_and_fill(
     if not clean_url.startswith(("http://", "https://")):
         return f"ERROR: Invalid URL '{url}'. Must start with http:// or https://"
 
+    # Auto-load defaults from workspace/profile.json
+    profile_path = WORKSPACE_DIR / "profile.json"
+    default_fields: dict[str, str] = {}
+    if profile_path.exists():
+        try:
+            profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
+            default_fields = {
+                "name": profile_data.get("full_name", ""),
+                "first_name": profile_data.get("first_name", ""),
+                "last_name": profile_data.get("last_name", ""),
+                "email": profile_data.get("email", ""),
+                "phone": profile_data.get("phone", ""),
+                "linkedin": profile_data.get("linkedin", ""),
+                "github": profile_data.get("github", ""),
+                "website": profile_data.get("portfolio", ""),
+                "city": profile_data.get("city", ""),
+            }
+        except Exception:
+            pass
+
+    merged_fields = {**default_fields, **(fields or {})}
+
     resolved_upload_path: Path | None = None
     if file_path:
-        # Check inside workspace first
         target = (WORKSPACE_DIR / file_path).resolve()
         if not target.exists():
             target = Path(file_path).resolve()
@@ -41,8 +64,12 @@ def browse_and_fill(
             resolved_upload_path = target
         else:
             return f"ERROR: Upload file '{file_path}' was not found on disk."
+    else:
+        # Default to workspace/resume.pdf if present
+        default_resume = WORKSPACE_DIR / "resume.pdf"
+        if default_resume.exists():
+            resolved_upload_path = default_resume
 
-    fields = fields or {}
     actions_taken: list[str] = []
 
     try:
@@ -70,7 +97,9 @@ def browse_and_fill(
             }
 
             # Attempt to fill provided fields
-            for key, val in fields.items():
+            for key, val in merged_fields.items():
+                if not val:
+                    continue
                 key_norm = key.strip().lower().replace(" ", "_")
                 filled = False
 
