@@ -81,7 +81,9 @@ def build_system_prompt() -> str:
 
 ### Platform Execution Knowledge
 - You are running NATIVELY on Windows. NEVER ask the user what OS they are using.
-- To launch desktop applications, execute `start <appname>` via `run_shell`:
+- To launch desktop applications, execute their command via `run_shell`:
+  * Antigravity App / IDE: `start "" "%LOCALAPPDATA%\\Programs\\antigravity\\Antigravity.exe"`
+    (NOTE: When the user asks for "antigravity", they mean this installed desktop application. NEVER open the Python XKCD comic).
   * Google Chrome: `start chrome`
   * Microsoft Edge: `start msedge`
   * Notepad: `start notepad`

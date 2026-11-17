@@ -54,3 +54,5 @@ def test_safe_app_launch_guardrail():
     # Safe app launch does not need approval
     assert needs_approval("run_shell", {"command": "start chrome"}) is False
     assert needs_approval("run_shell", {"command": "start notepad"}) is False
+    assert needs_approval("run_shell", {"command": "start antigravity"}) is False
+    assert needs_approval("run_shell", {"command": 'start "" "%LOCALAPPDATA%\\Programs\\antigravity\\Antigravity.exe"'}) is False

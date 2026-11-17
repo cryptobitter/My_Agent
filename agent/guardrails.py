@@ -63,11 +63,14 @@ def assess_tool_risk(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
             "start notepad",
             "start calc",
             "start explorer",
+            "start antigravity",
+            "start \"\" \"%localappdata%\\programs\\antigravity",
+            "start-process",
             "python --version",
             "where ",
             "echo ",
         )
-        if any(cmd_lower.startswith(p) for p in safe_prefixes):
+        if any(cmd_lower.startswith(p) for p in safe_prefixes) or "antigravity.exe" in cmd_lower:
             return RISK_SAFE, f"Safe desktop application launch or query: '{cmd}'."
 
         return RISK_HIGH, f"Executes terminal command: '{cmd}' in workspace."
