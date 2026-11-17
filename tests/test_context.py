@@ -41,7 +41,7 @@ def test_build_system_prompt():
     prompt = build_system_prompt()
     assert "System Environment Context" in prompt
     assert "Windows" in prompt
-    assert "start chrome" in prompt
+    assert "launch_app" in prompt
     assert "workspace" in prompt
 
 

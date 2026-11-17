@@ -14,6 +14,7 @@ from agent.tools.file_tools import (
     write_file,
     list_dir,
 )
+from agent.tools.app_launcher import LAUNCH_APP_SCHEMA, launch_app
 from agent.tools.shell import RUN_SHELL_SCHEMA, run_shell
 
 # Central registry of all tools available to the agent.
@@ -38,6 +39,10 @@ REGISTRY: dict[str, dict[str, Any]] = {
     "run_shell": {
         "function": run_shell,
         "schema": RUN_SHELL_SCHEMA,
+    },
+    "launch_app": {
+        "function": launch_app,
+        "schema": LAUNCH_APP_SCHEMA,
     },
 }
 
