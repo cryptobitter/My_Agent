@@ -41,8 +41,12 @@ def assess_tool_risk(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
     Returns:
         tuple of (risk_level, reason_description)
     """
-    if tool_name in ("get_time", "read_file", "list_dir", "launch_app"):
-        return RISK_SAFE, "Read-only inspection or application launch operation."
+    if tool_name in ("get_time", "read_file", "list_dir", "launch_app", "web_search", "fetch_page"):
+        return RISK_SAFE, "Read-only inspection, search, or application launch operation."
+
+    if tool_name == "browse_and_fill":
+        url = args.get("url", "")
+        return RISK_MEDIUM, f"Fills form fields in browser for: {url}."
 
     if tool_name == "write_file":
         rel_path = args.get("path", "")

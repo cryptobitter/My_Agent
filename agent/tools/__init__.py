@@ -15,7 +15,14 @@ from agent.tools.file_tools import (
     list_dir,
 )
 from agent.tools.app_launcher import LAUNCH_APP_SCHEMA, launch_app
+from agent.tools.browser_tools import BROWSE_AND_FILL_SCHEMA, browse_and_fill
 from agent.tools.shell import RUN_SHELL_SCHEMA, run_shell
+from agent.tools.web_search import (
+    FETCH_PAGE_SCHEMA,
+    WEB_SEARCH_SCHEMA,
+    fetch_page,
+    web_search,
+)
 
 # Central registry of all tools available to the agent.
 # Maps tool name to its executable function and neutral schema dict.
@@ -43,6 +50,18 @@ REGISTRY: dict[str, dict[str, Any]] = {
     "launch_app": {
         "function": launch_app,
         "schema": LAUNCH_APP_SCHEMA,
+    },
+    "web_search": {
+        "function": web_search,
+        "schema": WEB_SEARCH_SCHEMA,
+    },
+    "fetch_page": {
+        "function": fetch_page,
+        "schema": FETCH_PAGE_SCHEMA,
+    },
+    "browse_and_fill": {
+        "function": browse_and_fill,
+        "schema": BROWSE_AND_FILL_SCHEMA,
     },
 }
 

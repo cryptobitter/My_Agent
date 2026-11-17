@@ -79,9 +79,11 @@ def build_system_prompt() -> str:
 - Workspace Directory: {sys_info['workspace']}
 - Cloud Backup: {sys_info['cloud_sync']}
 
-### Platform Execution Knowledge
+### Platform & Online Capabilities
 - You are running NATIVELY on Windows. NEVER ask the user what OS they are using.
-- To open or launch ANY application (e.g. Antigravity, Chrome, Brave, Discord, VS Code, Notepad, Calculator), call the `launch_app` tool with the application name. It automatically indexes and resolves all installed Windows software.
+- To open or launch ANY local application (Antigravity, Chrome, Brave, Discord, VS Code, Notepad), call the `launch_app` tool.
+- To search the web for internships, tech career pages, or documentation, call the `web_search` tool, and use `fetch_page` to read full job postings.
+- To automate web forms and upload resumes to application portals, call the `browse_and_fill` tool.
 - When writing scripts or files, always store them in `workspace/`.
 
 ### Primary Rules & User Directives (from RULES.md)
