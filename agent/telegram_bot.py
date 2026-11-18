@@ -25,6 +25,7 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
+from telegram.request import HTTPXRequest
 
 from agent.cloud_sync import sync_all
 from agent.config import (
@@ -301,7 +302,13 @@ def build_telegram_app() -> Application:
             "Please create a bot with @BotFather on Telegram and set TELEGRAM_BOT_TOKEN in .env"
         )
 
-    app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).build()
+    t_request = HTTPXRequest(
+        connect_timeout=30.0,
+        read_timeout=30.0,
+        write_timeout=30.0,
+        pool_timeout=30.0,
+    )
+    app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).request(t_request).build()
 
     # Register command handlers
     app.add_handler(CommandHandler("start", cmd_start))
@@ -325,11 +332,12 @@ def run_bot() -> None:
     """Start the Telegram bot using long polling."""
     print("=" * 64)
     print(" Starting my-agent Telegram Bot...")
+    print(" Bot: https://t.me/aditya_ai_agent_bot")
     print(" Press Ctrl+C in terminal to stop.")
     print("=" * 64)
 
     app = build_telegram_app()
-    app.run_polling()
+    app.run_polling(bootstrap_retries=-1, timeout=30)
 
 
 if __name__ == "__main__":
