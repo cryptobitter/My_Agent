@@ -185,23 +185,97 @@ async def cmd_files(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 
+def _find_system_file(query: str) -> Path | None:
+    """Locate a requested file by query across workspace and common user folders.
+
+    Supports multi-word filenames, case-insensitivity, hyphens, and missing extensions.
+    """
+    clean_q = query.strip().lower().replace("-", " ")
+    if not clean_q:
+        return None
+
+    search_dirs = [
+        WORKSPACE_DIR.resolve(),
+        Path.home() / "OneDrive" / "Desktop",
+        Path.home() / "Desktop",
+        Path.home() / "Downloads",
+        Path.home() / "OneDrive" / "Documents",
+        Path.home() / "Documents",
+    ]
+
+    # 1. Check exact matches (with or without extension)
+    for d in search_dirs:
+        if not d.exists():
+            continue
+        try:
+            for f in d.iterdir():
+                if f.is_file():
+                    # Exact stem match or exact full name match
+                    f_stem = f.stem.lower().replace("-", " ")
+                    f_name = f.name.lower().replace("-", " ")
+                    if clean_q in (f_stem, f_name):
+                        return f
+        except Exception:
+            continue
+
+    # 2. Check substring / fuzzy matches
+    for d in search_dirs:
+        if not d.exists():
+            continue
+        try:
+            for f in d.iterdir():
+                if f.is_file():
+                    f_stem = f.stem.lower().replace("-", " ")
+                    f_name = f.name.lower().replace("-", " ")
+                    if clean_q in f_stem or clean_q in f_name or f_stem in clean_q:
+                        return f
+        except Exception:
+            continue
+
+    return None
+
+
 async def cmd_get(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle /get <filename>: send file as Telegram document."""
     if not _is_user_authorized(update):
         return
 
     if not context.args:
-        await update.message.reply_text("⚠️ Usage: `/get <filename>`", parse_mode="Markdown")
+        await update.message.reply_text(
+            "⚠️ Usage: `/get <filename>` (e.g. `/get resume.pdf` or `/get Sparks of Weight-space`)",
+            parse_mode="Markdown",
+        )
         return
 
-    filename = context.args[0]
-    target_file = (WORKSPACE_DIR / filename).resolve()
+    # Join all arguments to support files with spaces
+    query = " ".join(context.args).strip()
+    target_file = _find_system_file(query)
 
-    if not target_file.is_relative_to(WORKSPACE_DIR.resolve()) or not target_file.is_file():
-        await update.message.reply_text(f"❌ File `{filename}` not found in workspace.", parse_mode="Markdown")
+    if not target_file or not target_file.is_file():
+        await update.message.reply_text(
+            f"❌ Could not find any file matching `{query}` on Desktop, Workspace, or Downloads.",
+            parse_mode="Markdown",
+        )
         return
 
-    await update.message.reply_document(document=target_file, caption=f"📄 {filename}")
+    # Check file size for Telegram 50 MB limit
+    size_mb = target_file.stat().st_size / (1024 * 1024)
+    if size_mb > 50:
+        await update.message.reply_text(
+            f"⚠️ File `{target_file.name}` is {round(size_mb, 1)} MB, exceeding Telegram's 50 MB limit.",
+            parse_mode="Markdown",
+        )
+        return
+
+    await update.message.reply_text(f"📤 Uploading `{target_file.name}` ({round(size_mb, 2)} MB)...", parse_mode="Markdown")
+    try:
+        await update.message.reply_document(
+            document=target_file,
+            caption=f"📄 {target_file.name}",
+        )
+    except Exception as exc:
+        logger.exception("Error sending file via Telegram")
+        await update.message.reply_text(f"⚠️ Failed to send file: {exc}")
 
 
 async def cmd_sync(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

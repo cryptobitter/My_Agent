@@ -135,6 +135,28 @@ def test_cmd_sync():
         assert "Cloud Sync Successful" in args[0]
 
 
+def test_cmd_get_multi_word_file(tmp_path):
+    """Verify /get finds multi-word files across directories."""
+    mock_update = MagicMock()
+    mock_update.message.reply_text = AsyncMock()
+    mock_update.message.reply_document = AsyncMock()
+    mock_context = MagicMock()
+    mock_context.args = ["Sparks", "of", "Weight-space", "Programming"]
+
+    test_file = WORKSPACE_DIR / "Sparks of Weight-Space Programming.pdf"
+    test_file.write_text("dummy pdf", encoding="utf-8")
+
+    try:
+        with patch("agent.telegram_bot._is_user_authorized", return_value=True):
+            asyncio.run(cmd_get(mock_update, mock_context))
+            mock_update.message.reply_document.assert_called_once()
+            _, kwargs = mock_update.message.reply_document.call_args
+            assert kwargs["document"].name == "Sparks of Weight-Space Programming.pdf"
+    finally:
+        if test_file.exists():
+            test_file.unlink()
+
+
 def test_build_telegram_app_missing_token_raises_value_error():
     """Verify build_telegram_app raises ValueError when token is missing."""
     with patch("agent.telegram_bot.TELEGRAM_BOT_TOKEN", ""):
