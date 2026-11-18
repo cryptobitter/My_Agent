@@ -41,7 +41,7 @@ def main() -> None:
     print("=" * 64)
     print(f" Welcome to my-agent | {sys_info['os']}")
     print(f" User: {sys_info['username']} | Shell: {sys_info['shell']} | Model: {LLM_PROVIDER}")
-    print(" Commands: /new, /clear, /history, /sessions, /rules, /sync, exit")
+    print(" Commands: /new, /clear, /history, /sessions, /rules, /report, /sync, exit")
     print(f" Active Session: {current_session}")
     print("=" * 64)
 
@@ -82,6 +82,17 @@ def main() -> None:
                 print(f"\n--- Primary Rules & Profile ({RULES_FILE_PATH}) ---")
                 print(load_primary_rules())
                 print("-------------------------------------------------------\n")
+                continue
+
+            if cmd == "/report":
+                from agent.config import WORKSPACE_DIR
+                report_file = WORKSPACE_DIR / "reports" / "latest_report.md"
+                if not report_file.exists():
+                    print("\nNo task report generated yet. Run a task first!\n")
+                else:
+                    print(f"\n--- Latest Task Execution Report ({report_file}) ---")
+                    print(report_file.read_text(encoding="utf-8"))
+                    print("-------------------------------------------------------\n")
                 continue
 
             if cmd == "/new":

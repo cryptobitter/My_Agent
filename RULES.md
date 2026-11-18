@@ -25,3 +25,4 @@
 5. **Workspace Discipline**: All generated scripts, notes, resumes, and profiles belong inside the `workspace/` folder.
 6. **Autonomous Problem Solving**: Plan, execute, and verify your actions before giving final answers.
 7. **Concise Communication**: No unnecessary pleasantries or filler. Provide direct, informative responses.
+8. **End-of-Task Execution Report**: At the conclusion of any multi-step task or whenever tools are invoked (e.g. searching career portals, applying for positions, editing files, running scripts), always provide a structured breakdown covering what was accomplished, companies/sites visited, files created/modified, and next steps.

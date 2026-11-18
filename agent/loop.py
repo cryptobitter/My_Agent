@@ -13,6 +13,7 @@ from agent.context import build_system_prompt
 from agent.guardrails import needs_approval, request_human_approval
 from agent.llm import LLMResponse, call_llm
 from agent.memory import compact_history, get_history, save_message
+from agent.reporter import TaskReport
 from agent.tools import get_tool_schemas, run_tool
 
 # Default fallback system prompt (dynamically enriched per run)
@@ -46,6 +47,7 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
     tool_schemas = get_tool_schemas()
     total_tokens: int = 0
     active_system_prompt = build_system_prompt()
+    report = TaskReport(goal=goal, session_id=session_id)
 
     for step in range(1, MAX_STEPS + 1):
         # 2. Call the provider-neutral LLM interface
@@ -73,10 +75,22 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
 
         # Enforce the overall token budget
         if total_tokens > TOKEN_BUDGET:
-            return (
+            report.finalize(
+                steps=step,
+                total_tokens=total_tokens,
+                status="Stopped: Token budget exceeded",
+            )
+            msg = (
                 f"Agent stopped: Token budget exceeded "
                 f"({total_tokens} > {TOKEN_BUDGET} tokens used)."
             )
+            if report.has_actions():
+                try:
+                    report.save_report()
+                except Exception:
+                    pass
+                msg += f"\n{report.format_terminal_summary()}"
+            return msg
 
         # 3. Append assistant's reply to conversation history and memory
         assistant_msg: dict[str, Any] = {
@@ -104,6 +118,17 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
                 final_text += (
                     "\n[Warning: Model output was truncated because max tokens was reached.]"
                 )
+            report.finalize(
+                steps=step,
+                total_tokens=total_tokens,
+                status="Completed",
+            )
+            if report.has_actions():
+                try:
+                    report.save_report()
+                except Exception:
+                    pass
+                final_text += f"\n{report.format_terminal_summary()}"
             return final_text
 
         # 5. Otherwise, execute each requested tool and append results to history
@@ -117,6 +142,13 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
                     denied_msg = (
                         f"USER_DENIED: The user denied permission to execute tool '{tc.name}'."
                     )
+                    report.record_action(
+                        step=step,
+                        tool_name=tc.name,
+                        args=tc.args,
+                        result=denied_msg,
+                        status="denied",
+                    )
                     denied_turn: dict[str, Any] = {
                         "role": "tool",
                         "tool_call_id": tc.id,
@@ -129,6 +161,14 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
                     continue
 
             result = run_tool(name=tc.name, args=tc.args)
+            status = "error" if result.startswith("ERROR:") else "success"
+            report.record_action(
+                step=step,
+                tool_name=tc.name,
+                args=tc.args,
+                result=result,
+                status=status,
+            )
 
             tool_turn: dict[str, Any] = {
                 "role": "tool",
@@ -141,4 +181,16 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
                 save_message(session_id=session_id, message=tool_turn)
 
     # Reached step limit without concluding
-    return f"Agent stopped: step limit reached ({MAX_STEPS} steps)."
+    report.finalize(
+        steps=MAX_STEPS,
+        total_tokens=total_tokens,
+        status=f"Stopped: Step limit reached ({MAX_STEPS} steps)",
+    )
+    msg = f"Agent stopped: step limit reached ({MAX_STEPS} steps)."
+    if report.has_actions():
+        try:
+            report.save_report()
+        except Exception:
+            pass
+        msg += f"\n{report.format_terminal_summary()}"
+    return msg

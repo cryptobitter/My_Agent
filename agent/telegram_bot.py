@@ -109,6 +109,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• `/history` — View recent conversation turns\n"
         "• `/files` — List files in workspace\n"
         "• `/get <filename>` — Download a file from workspace\n"
+        "• `/report` — View latest task execution summary\n"
         "• `/sync` — Backup workspace and database to Google Drive\n"
         "• `/help` — Show this message\n\n"
         "💬 *Just send me any message or task to begin!*"
@@ -224,6 +225,20 @@ async def cmd_sync(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await status_msg.edit_text(reply, parse_mode="Markdown")
 
 
+async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /report: send the latest task execution report."""
+    if not _is_user_authorized(update):
+        return
+
+    report_file = WORKSPACE_DIR / "reports" / "latest_report.md"
+    if not report_file.exists():
+        await update.message.reply_text("ℹ️ No task execution report found yet.")
+        return
+
+    content = report_file.read_text(encoding="utf-8")
+    await _split_and_send(update, f"📋 *Latest Task Execution Report:*\n\n{content}")
+
+
 # ============================================================================
 # MESSAGE HANDLER (AGENT LOOP)
 # ============================================================================
@@ -296,6 +311,7 @@ def build_telegram_app() -> Application:
     app.add_handler(CommandHandler("history", cmd_history))
     app.add_handler(CommandHandler("files", cmd_files))
     app.add_handler(CommandHandler("get", cmd_get))
+    app.add_handler(CommandHandler("report", cmd_report))
     app.add_handler(CommandHandler("sync", cmd_sync))
     app.add_handler(CommandHandler("backup", cmd_sync))
 

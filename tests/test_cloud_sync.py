@@ -17,7 +17,8 @@ def test_is_cloud_sync_available(tmp_path: Path):
     valid_dir.parent.mkdir(parents=True, exist_ok=True)
     assert is_cloud_sync_available(valid_dir) is True
 
-    assert is_cloud_sync_available(None) is False
+    invalid_dir = Path("Z:/NonExistentDrive/MyAgent")
+    assert is_cloud_sync_available(invalid_dir) is False
 
 
 def test_sync_workspace_file(tmp_path: Path):
