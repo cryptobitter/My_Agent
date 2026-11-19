@@ -157,6 +157,37 @@ def test_cmd_get_multi_word_file(tmp_path):
             test_file.unlink()
 
 
+def test_cmd_get_ignores_desktop_ini_and_handles_typos():
+    """Verify /get ignores desktop.ini even if user prompt says 'it's on the desktop'."""
+    mock_update = MagicMock()
+    mock_update.message.reply_text = AsyncMock()
+    mock_update.message.reply_document = AsyncMock()
+    mock_context = MagicMock()
+    # Simulates: /get web technology compleaye study guide It's on the desktop
+    mock_context.args = [
+        "web", "technology", "compleaye", "study", "guide", "It's", "on", "the", "desktop"
+    ]
+
+    desktop_ini = WORKSPACE_DIR / "desktop.ini"
+    target_doc = WORKSPACE_DIR / "Web Technology – Complete Study Guide.pdf"
+
+    desktop_ini.write_text("[.ShellClassInfo]", encoding="utf-8")
+    target_doc.write_text("study guide content", encoding="utf-8")
+
+    try:
+        with patch("agent.telegram_bot._is_user_authorized", return_value=True):
+            asyncio.run(cmd_get(mock_update, mock_context))
+            mock_update.message.reply_document.assert_called_once()
+            _, kwargs = mock_update.message.reply_document.call_args
+            # Must match the study guide, NEVER desktop.ini
+            assert kwargs["document"].name == "Web Technology – Complete Study Guide.pdf"
+    finally:
+        if desktop_ini.exists():
+            desktop_ini.unlink()
+        if target_doc.exists():
+            target_doc.unlink()
+
+
 def test_build_telegram_app_missing_token_raises_value_error():
     """Verify build_telegram_app raises ValueError when token is missing."""
     with patch("agent.telegram_bot.TELEGRAM_BOT_TOKEN", ""):

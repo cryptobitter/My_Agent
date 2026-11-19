@@ -9,8 +9,10 @@ Enables interacting with your personal AI agent from your phone or desktop via T
 """
 
 import asyncio
+from difflib import SequenceMatcher
 import logging
 from pathlib import Path
+import re
 import sys
 from typing import Any
 import uuid
@@ -185,54 +187,122 @@ async def cmd_files(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 
+IGNORE_SYSTEM_FILES = {
+    "desktop.ini",
+    "thumbs.db",
+    ".ds_store",
+    ".gitkeep",
+    "ntuser.dat",
+}
+
+FILLER_WORDS = {
+    "it",
+    "s",
+    "is",
+    "on",
+    "the",
+    "desktop",
+    "in",
+    "downloads",
+    "from",
+    "my",
+    "system",
+    "please",
+    "pls",
+    "file",
+    "get",
+    "send",
+}
+
+
+def _normalize_tokens(text: str) -> list[str]:
+    """Tokenize and clean string, removing symbols and conversational filler words."""
+    # Replace en-dash, em-dash, hyphens, and punctuation with spaces
+    text = (
+        text.lower()
+        .replace("\u2013", " ")
+        .replace("\u2014", " ")
+        .replace("-", " ")
+        .replace("_", " ")
+    )
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", text)
+    return [w for w in cleaned.split() if w and w not in FILLER_WORDS]
+
+
 def _find_system_file(query: str) -> Path | None:
     """Locate a requested file by query across workspace and common user folders.
 
-    Supports multi-word filenames, case-insensitivity, hyphens, and missing extensions.
+    Supports:
+    - Multi-word filenames and conversational filler phrases ("It's on the desktop")
+    - Unicode dashes (en-dash, em-dash) and punctuation
+    - Minor typos and spelling mistakes via fuzzy similarity
+    - Missing file extensions
+    - Automatically ignores hidden Windows system files like desktop.ini
     """
-    clean_q = query.strip().lower().replace("-", " ")
-    if not clean_q:
+    clean_query = query.strip()
+    if not clean_query:
         return None
 
     search_dirs = [
-        WORKSPACE_DIR.resolve(),
         Path.home() / "OneDrive" / "Desktop",
         Path.home() / "Desktop",
+        WORKSPACE_DIR.resolve(),
         Path.home() / "Downloads",
         Path.home() / "OneDrive" / "Documents",
         Path.home() / "Documents",
     ]
 
-    # 1. Check exact matches (with or without extension)
+    # 1. Exact match check (if user passed an exact filename like "resume.pdf")
+    raw_lower = clean_query.lower()
     for d in search_dirs:
         if not d.exists():
             continue
         try:
             for f in d.iterdir():
-                if f.is_file():
-                    # Exact stem match or exact full name match
-                    f_stem = f.stem.lower().replace("-", " ")
-                    f_name = f.name.lower().replace("-", " ")
-                    if clean_q in (f_stem, f_name):
+                if f.is_file() and f.name.lower() not in IGNORE_SYSTEM_FILES and not f.name.startswith("."):
+                    if f.name.lower() == raw_lower or f.stem.lower() == raw_lower:
                         return f
         except Exception:
             continue
 
-    # 2. Check substring / fuzzy matches
+    # 2. Token-based fuzzy matching
+    q_words = _normalize_tokens(clean_query)
+    if not q_words:
+        return None
+
+    best_file: Path | None = None
+    best_score: float = 0.0
+
     for d in search_dirs:
         if not d.exists():
             continue
         try:
             for f in d.iterdir():
-                if f.is_file():
-                    f_stem = f.stem.lower().replace("-", " ")
-                    f_name = f.name.lower().replace("-", " ")
-                    if clean_q in f_stem or clean_q in f_name or f_stem in clean_q:
-                        return f
+                if not f.is_file() or f.name.lower() in IGNORE_SYSTEM_FILES or f.name.startswith("."):
+                    continue
+
+                f_words = _normalize_tokens(f.stem)
+                if not f_words:
+                    continue
+
+                # Count query words matching file words (exact or close fuzzy match >= 0.75)
+                matched = 0
+                for qw in q_words:
+                    if any(qw == fw or SequenceMatcher(None, qw, fw).ratio() >= 0.75 for fw in f_words):
+                        matched += 1
+
+                score = matched / len(q_words)
+                # Prioritize non-empty documents and common document formats
+                if f.suffix.lower() in (".pdf", ".docx", ".txt", ".py", ".md", ".json", ".xlsx"):
+                    score += 0.05
+
+                if score > best_score and score >= 0.35:
+                    best_score = score
+                    best_file = f
         except Exception:
             continue
 
-    return None
+    return best_file
 
 
 async def cmd_get(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
