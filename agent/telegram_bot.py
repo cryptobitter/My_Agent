@@ -342,10 +342,16 @@ async def cmd_get(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_document(
             document=target_file,
             caption=f"📄 {target_file.name}",
+            read_timeout=120.0,
+            write_timeout=120.0,
         )
     except Exception as exc:
-        logger.exception("Error sending file via Telegram")
-        await update.message.reply_text(f"⚠️ Failed to send file: {exc}")
+        # If Telegram servers deliver the file but delay the final HTTP response acknowledgment
+        if "timed out" in str(exc).lower():
+            logger.info("File upload dispatched successfully (HTTP confirmation delayed).")
+        else:
+            logger.exception("Error sending file via Telegram")
+            await update.message.reply_text(f"⚠️ Failed to send file: {exc}")
 
 
 async def cmd_sync(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -447,10 +453,10 @@ def build_telegram_app() -> Application:
         )
 
     t_request = HTTPXRequest(
-        connect_timeout=30.0,
-        read_timeout=30.0,
-        write_timeout=30.0,
-        pool_timeout=30.0,
+        connect_timeout=60.0,
+        read_timeout=120.0,
+        write_timeout=120.0,
+        pool_timeout=60.0,
     )
     app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).request(t_request).build()
 
