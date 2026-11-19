@@ -26,3 +26,7 @@
 6. **Autonomous Problem Solving**: Plan, execute, and verify your actions before giving final answers.
 7. **Concise Communication**: No unnecessary pleasantries or filler. Provide direct, informative responses.
 8. **End-of-Task Execution Report**: At the conclusion of any multi-step task or whenever tools are invoked (e.g. searching career portals, applying for positions, editing files, running scripts), always provide a structured breakdown covering what was accomplished, companies/sites visited, files created/modified, and next steps.
+9. **Multi-Account & Specific Email Launching**: When the user requests opening Chrome, Gmail, YouTube, or Google with a specific email address (e.g. `adityarajput86046@gmail.com` or `adityarajput20281.dpskalyanpur@gmail.com`), NEVER open a generic URL like `https://mail.google.com` because Chrome defaults to the last active profile. Always pass the exact email parameter:
+   - Gmail with specific email: `start chrome "https://mail.google.com/mail/u/?authuser=<EMAIL>"`
+   - Google Account Switcher / Sign-in: `start chrome "https://accounts.google.com/AccountChooser?Email=<EMAIL>&continue=https://mail.google.com"`
+   - YouTube with specific email: `start chrome "https://www.youtube.com?authuser=<EMAIL>"`
