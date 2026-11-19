@@ -1,5 +1,6 @@
 """Unit tests for the universal application launcher tool."""
 
+import subprocess
 from unittest.mock import patch
 from agent.tools.app_launcher import launch_app, list_installed_apps, scan_installed_apps
 from agent.guardrails import assess_tool_risk, needs_approval, RISK_SAFE
@@ -43,3 +44,23 @@ def test_list_installed_apps():
     summary = list_installed_apps()
     assert "Indexed" in summary
     assert len(summary) > 20
+
+
+def test_launch_app_with_url_args(monkeypatch):
+    """Verify launch_app handles passing URLs or arguments."""
+    executed_cmds = []
+
+    def mock_popen(cmd, shell=True):
+        executed_cmds.append(cmd)
+
+    monkeypatch.setattr(subprocess, "Popen", mock_popen)
+
+    # 1. Passing args explicitly
+    res1 = launch_app("chrome", args="https://mail.google.com/mail/u/?authuser=adityarajput86046@gmail.com")
+    assert "Successfully launched" in res1
+    assert any("chrome" in c and "adityarajput86046@gmail.com" in c for c in executed_cmds)
+
+    # 2. Passing arguments combined in app_name
+    res2 = launch_app("chrome https://mail.google.com/mail/u/?authuser=adityarajput86046@gmail.com")
+    assert "Successfully launched" in res2
+    assert any("start" in c and "chrome" in c for c in executed_cmds)
