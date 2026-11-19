@@ -4,6 +4,7 @@ Enables the agent to dynamically discover and launch any application
 installed on the user's Windows system without manual path hunting.
 """
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -168,9 +169,93 @@ def list_installed_apps() -> str:
     return f"Indexed {len(names)} applications. Notable apps:\n" + ", ".join(preview)
 
 
+def get_running_apps() -> str:
+    """Return all user software and applications currently running on Windows.
+
+    Filters out internal Windows OS services (svchost, lsass, etc.) and separates:
+    1. Active foreground windows (with their active tab or window titles)
+    2. Background / taskbar / system tray applications (e.g. Telegram, VS Code, Discord, Spotify)
+    """
+    try:
+        ps_cmd = [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "Get-Process | Select-Object ProcessName, MainWindowTitle | ConvertTo-Json -Compress",
+        ]
+        raw = subprocess.check_output(ps_cmd, text=True, timeout=10).strip()
+        if not raw:
+            return "No running applications detected."
+
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            data = [data]
+
+        SYSTEM_IGNORE = {
+            "svchost", "dwm", "csrss", "smss", "services", "lsass", "winlogon",
+            "fontdrvhost", "sihost", "taskhostw", "runtimebroker", "ctfmon",
+            "shellexperiencehost", "startmenuexperiencehost", "searchhost",
+            "lockapp", "applicationframehost", "systemsettings", "textinputhost",
+            "conhost", "cmd", "powershell", "wudfhost", "dllhost",
+            "securityhealthsystray", "securityhealthservice", "audiodg", "smartscreen", "spoolsv",
+            "idle", "system", "memory compression", "registry"
+        }
+
+        active_windows = []
+        background_apps = set()
+
+        for item in data:
+            pname = (item.get("ProcessName") or "").strip()
+            title = (item.get("MainWindowTitle") or "").strip()
+            pname_lower = pname.lower()
+
+            if pname_lower in SYSTEM_IGNORE or not pname:
+                continue
+
+            if title:
+                active_windows.append(f"• **{pname}**: \"{title}\"")
+            else:
+                background_apps.add(pname)
+
+        # Remove apps that already appear under active windows from background set
+        for win in active_windows:
+            for p in list(background_apps):
+                if win.lower().startswith(f"• **{p.lower()}**"):
+                    background_apps.discard(p)
+
+        lines = ["### Currently Running Applications on Windows\n"]
+        if active_windows:
+            lines.append("**🖥️ Active Open Windows & Browser Tabs:**")
+            lines.extend(active_windows)
+        else:
+            lines.append("**🖥️ Active Open Windows:** None currently active.")
+
+        if background_apps:
+            lines.append("\n**📦 Running in Background / Taskbar / System Tray:**")
+            lines.append(", ".join(sorted(f"`{p}`" for p in background_apps)))
+
+        return "\n".join(lines)
+
+    except Exception as exc:
+        return f"ERROR: Failed to retrieve running applications: {exc}"
+
+
 # ============================================================================
 # TOOL SCHEMAS
 # ============================================================================
+
+GET_RUNNING_APPS_SCHEMA: dict[str, Any] = {
+    "name": "get_running_apps",
+    "description": (
+        "Returns all user applications, open windows, and running software on the Windows system. "
+        "Use this tool whenever the user asks what apps, windows, or tabs are currently open or running on their PC. "
+        "Automatically categorizes active open windows vs background/taskbar/tray apps while filtering out system junk."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {},
+    },
+}
 
 LAUNCH_APP_SCHEMA: dict[str, Any] = {
     "name": "launch_app",

@@ -14,7 +14,12 @@ from agent.tools.file_tools import (
     write_file,
     list_dir,
 )
-from agent.tools.app_launcher import LAUNCH_APP_SCHEMA, launch_app
+from agent.tools.app_launcher import (
+    GET_RUNNING_APPS_SCHEMA,
+    LAUNCH_APP_SCHEMA,
+    get_running_apps,
+    launch_app,
+)
 from agent.tools.browser_tools import BROWSE_AND_FILL_SCHEMA, browse_and_fill
 from agent.tools.shell import RUN_SHELL_SCHEMA, run_shell
 from agent.tools.web_search import (
@@ -50,6 +55,10 @@ REGISTRY: dict[str, dict[str, Any]] = {
     "launch_app": {
         "function": launch_app,
         "schema": LAUNCH_APP_SCHEMA,
+    },
+    "get_running_apps": {
+        "function": get_running_apps,
+        "schema": GET_RUNNING_APPS_SCHEMA,
     },
     "web_search": {
         "function": web_search,
