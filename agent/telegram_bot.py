@@ -113,6 +113,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• `/files` — List files in workspace\n"
         "• `/get <filename>` — Download a file from workspace\n"
         "• `/report` — View latest task execution summary\n"
+        "• `/stop` — Emergency stop to abort running tasks\n"
         "• `/sync` — Backup workspace and database to Google Drive\n"
         "• `/help` — Show this message\n\n"
         "💬 *Just send me any message or task to begin!*"
@@ -390,6 +391,16 @@ async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     await _split_and_send(update, f"📋 *Latest Task Execution Report:*\n\n{content}")
 
 
+async def cmd_stop(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /stop or /cancel: immediately trigger emergency stop for active tasks."""
+    if not _is_user_authorized(update):
+        return
+
+    from agent.emergency import request_abort
+    request_abort("Telegram /stop command received from owner")
+    await update.message.reply_text("🛑 *EMERGENCY STOP TRIGGERED!*\n\nHalting running task on PC immediately.", parse_mode="Markdown")
+
+
 # ============================================================================
 # MESSAGE HANDLER (AGENT LOOP)
 # ============================================================================
@@ -412,6 +423,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     user_text = update.message.text
     if not user_text:
+        return
+
+    clean_text = user_text.strip().lower()
+    if clean_text in ("stop", "cancel", "abort", "halt"):
+        from agent.emergency import request_abort
+        request_abort("Telegram stop keyword sent by owner")
+        await update.message.reply_text("🛑 *EMERGENCY STOP TRIGGERED!*\n\nHalting running task on PC immediately.", parse_mode="Markdown")
         return
 
     chat_id = update.effective_chat.id
@@ -469,6 +487,8 @@ def build_telegram_app() -> Application:
     app.add_handler(CommandHandler("files", cmd_files))
     app.add_handler(CommandHandler("get", cmd_get))
     app.add_handler(CommandHandler("report", cmd_report))
+    app.add_handler(CommandHandler("stop", cmd_stop))
+    app.add_handler(CommandHandler("cancel", cmd_stop))
     app.add_handler(CommandHandler("sync", cmd_sync))
     app.add_handler(CommandHandler("backup", cmd_sync))
 
