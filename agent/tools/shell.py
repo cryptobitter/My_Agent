@@ -18,6 +18,9 @@ from agent.config import WORKSPACE_DIR
 # Default timeout in seconds to prevent hung or infinite processes
 DEFAULT_TIMEOUT_SECONDS: int = 30
 
+# Maximum characters returned to prevent LLM context blowup and rate limit (TPM) errors
+MAX_OUTPUT_CHARS: int = 3000
+
 # High-risk system command patterns that are blocked outright
 BLOCKED_COMMANDS: tuple[str, ...] = (
     "format",
@@ -62,16 +65,25 @@ def run_shell(command: str) -> str:
         stdout = process.stdout.strip()
         stderr = process.stderr.strip()
 
+        def _cap(text: str) -> str:
+            if len(text) > MAX_OUTPUT_CHARS:
+                excess = len(text) - MAX_OUTPUT_CHARS
+                return (
+                    text[:MAX_OUTPUT_CHARS]
+                    + f"\n... [Output truncated: {excess} extra characters omitted to prevent token limits. Filter command using Select-Object or findstr.]"
+                )
+            return text
+
         if process.returncode == 0:
             if stdout and stderr:
-                return f"{stdout}\n[STDERR]: {stderr}"
+                return _cap(f"{stdout}\n[STDERR]: {stderr}")
             if stdout:
-                return stdout
+                return _cap(stdout)
             if stderr:
-                return f"[STDERR]: {stderr}"
+                return _cap(f"[STDERR]: {stderr}")
             return "Command executed successfully (no output)."
         else:
-            return (
+            return _cap(
                 f"Command failed with exit code {process.returncode}.\n"
                 f"STDOUT:\n{stdout if stdout else '(none)'}\n"
                 f"STDERR:\n{stderr if stderr else '(none)'}"

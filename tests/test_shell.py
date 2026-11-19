@@ -49,6 +49,13 @@ def test_run_shell_timeout(monkeypatch):
     assert "ERROR: Command timed out after 1 seconds." in output
 
 
+def test_run_shell_output_truncation():
+    """Verify massive output is truncated to prevent LLM token overflow."""
+    output = run_shell('python -c "print(\'A\' * 5000)"')
+    assert "Output truncated" in output
+    assert len(output) < 3500
+
+
 def test_run_shell_guardrail_classification():
     """Verify run_shell is classified as HIGH risk and requires human approval."""
     risk, reason = assess_tool_risk("run_shell", {"command": "python test.py"})

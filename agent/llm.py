@@ -333,7 +333,32 @@ def _call_groq(
     if groq_tools:
         kwargs["tools"] = groq_tools
 
-    response = client.chat.completions.create(**kwargs)
+    try:
+        response = client.chat.completions.create(**kwargs)
+    except Exception as exc:
+        err_msg = str(exc).lower()
+        # Handle Groq TPM / Rate limit / Request Too Large (413, 429)
+        if any(w in err_msg for w in ("413", "rate_limit", "too large", "tpm", "tokens per minute")):
+            # Attempt 1: Switch to high-capacity model (llama-3.3-70b-versatile or llama-3.1-8b-instant)
+            fallback_model = "llama-3.3-70b-versatile" if kwargs["model"] != "llama-3.3-70b-versatile" else "llama-3.1-8b-instant"
+            kwargs["model"] = fallback_model
+            # Compact tool outputs in message payload to reduce token count
+            compacted_messages = []
+            for m in groq_messages:
+                content_str = str(m.get("content") or "")
+                if m.get("role") == "tool" and len(content_str) > 1200:
+                    compacted_messages.append({**m, "content": content_str[:1200] + "... [truncated to fit token limit]"})
+                else:
+                    compacted_messages.append(m)
+            kwargs["messages"] = compacted_messages
+
+            try:
+                response = client.chat.completions.create(**kwargs)
+            except Exception:
+                raise exc
+        else:
+            raise
+
     choice = response.choices[0]
     choice_msg = choice.message
 
@@ -475,7 +500,13 @@ def call_llm(
         return _call_ollama(messages, tools, system_prompt)
 
     if LLM_PROVIDER == "groq" and GROQ_API_KEY:
-        return _call_groq(messages, tools, system_prompt)
+        try:
+            return _call_groq(messages, tools, system_prompt)
+        except Exception as exc:
+            if GEMINI_API_KEY and GEMINI_API_KEY != "AIzaSyA88_TEST_KEY_OR_BACKUP":
+                print(f"\n[Provider Notice] Groq unavailable ({exc}). Failing over to Gemini ({GEMINI_MODEL})...\n")
+                return _call_gemini(messages, tools, system_prompt)
+            raise
 
     try:
         return _call_gemini(messages, tools, system_prompt)

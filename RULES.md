@@ -30,3 +30,9 @@
    - Gmail with specific email: `start chrome "https://mail.google.com/mail/u/?authuser=<EMAIL>"`
    - Google Account Switcher / Sign-in: `start chrome "https://accounts.google.com/AccountChooser?Email=<EMAIL>&continue=https://mail.google.com"`
    - YouTube with specific email: `start chrome "https://www.youtube.com?authuser=<EMAIL>"`
+10. **Inspecting Running Windows & Tabs**: When the user asks to check what tabs, apps, or windows are running on the system:
+   - NEVER run a bare `Get-Process` or `tasklist` command. (Doing so outputs hundreds of background system services like svchost and causes token overflow / rate limits).
+   - Use PowerShell with a window title filter to show only active application windows:
+     `Get-Process | Where-Object MainWindowTitle -ne "" | Select-Object ProcessName, MainWindowTitle`
+   - For open Chrome windows/tabs:
+     `Get-Process chrome | Where-Object MainWindowTitle -ne "" | Select-Object MainWindowTitle`
