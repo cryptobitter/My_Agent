@@ -7,6 +7,8 @@ the provider-neutral message dicts, ToolCall, and LLMResponse dataclasses.
 
 from dataclasses import dataclass, field
 import json
+import logging
+import re
 import time
 from typing import Any
 import uuid
@@ -337,6 +339,33 @@ def _call_groq(
         response = client.chat.completions.create(**kwargs)
     except Exception as exc:
         err_msg = str(exc).lower()
+
+        # Handle tool validation failure (attempted to call unknown tool or hallucinated tool)
+        if any(w in err_msg for w in ("tool_use_failed", "tool call validation failed")):
+            logging.warning("Groq tool validation failed (%s). Extracting failed tool call...", exc)
+            recovered_call = None
+            try:
+                # Extract failed generation from error representation: failed_generation: '{"name": "...", "arguments": ...}'
+                match = re.search(r'failed_generation[\'"]?:\s*[\'"]?(\{.*?\})[\'"]?\s*\}', str(exc))
+                if match:
+                    parsed = json.loads(match.group(1))
+                    fn_name = parsed.get("name")
+                    fn_args = parsed.get("arguments", {})
+                    if fn_name:
+                        recovered_call = ToolCall(id="call_rec_" + uuid.uuid4().hex[:6], name=fn_name, args=fn_args)
+            except Exception:
+                recovered_call = None
+
+            if recovered_call:
+                # Return recovered tool call directly so run_tool can execute or provide safe error feedback
+                return LLMResponse(
+                    text=None,
+                    tool_calls=[recovered_call],
+                    input_tokens=0,
+                    output_tokens=0,
+                    finish_reason="tool_calls",
+                )
+
         # Handle Groq TPM / Rate limit / Request Too Large (413, 429)
         if any(w in err_msg for w in ("413", "rate_limit", "too large", "tpm", "tokens per minute")):
             # Attempt 1: Switch to high-capacity model (llama-3.3-70b-versatile or llama-3.1-8b-instant)

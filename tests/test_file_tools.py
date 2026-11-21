@@ -8,7 +8,7 @@ import pytest
 from pathlib import Path
 from agent.config import WORKSPACE_DIR
 from agent.tools import run_tool
-from agent.tools.file_tools import read_file, write_file, list_dir, _resolve_safe_path
+from agent.tools.file_tools import list_dir, read_file, search_files, write_file, _resolve_safe_path
 from agent.llm import LLMResponse, ToolCall
 import agent.loop
 from agent.loop import run_agent
@@ -123,3 +123,19 @@ def test_agent_loop_with_file_tool(monkeypatch):
     created_file = WORKSPACE_DIR / "agent_output.txt"
     assert created_file.exists()
     assert created_file.read_text(encoding="utf-8") == "Autonomous agents rock!"
+
+
+def test_search_files():
+    """Verify search_files locates keyword occurrences across files."""
+    write_file("search_test.txt", "def calculate_factorial(n):\n    return 1 if n <= 1 else n * calculate_factorial(n - 1)")
+    try:
+        res = search_files(query="factorial")
+        assert "search_test.txt" in res
+        assert "calculate_factorial" in res
+
+        not_found = search_files(query="nonexistent_xyz")
+        assert "No matches found" in not_found
+    finally:
+        target = WORKSPACE_DIR / "search_test.txt"
+        if target.exists():
+            target.unlink()

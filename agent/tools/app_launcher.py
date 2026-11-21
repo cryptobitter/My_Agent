@@ -7,11 +7,103 @@ installed on the user's Windows system without manual path hunting.
 import json
 import os
 from pathlib import Path
+import re
+import shlex
+import shutil
 import subprocess
 from typing import Any
 
 # Cache of discovered applications
 _APPS_CACHE: dict[str, str] | None = None
+
+
+def get_chrome_profiles() -> dict[str, dict[str, str]]:
+    """Scan Chrome's Local State to find all configured user profiles, emails, and names."""
+    local_state_path = (
+        Path(os.environ.get("LOCALAPPDATA", ""))
+        / "Google"
+        / "Chrome"
+        / "User Data"
+        / "Local State"
+    )
+    profiles: dict[str, dict[str, str]] = {}
+    if not local_state_path.exists():
+        return profiles
+    try:
+        with open(local_state_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        info_cache = data.get("profile", {}).get("info_cache", {})
+        for dir_name, info in info_cache.items():
+            name = info.get("name", "")
+            user_name = info.get("user_name", "")
+            email = info.get("email", "") or user_name
+            profiles[dir_name] = {
+                "directory": dir_name,
+                "name": name,
+                "email": email,
+            }
+    except Exception:
+        pass
+    return profiles
+
+
+def list_chrome_profiles() -> str:
+    """Return all Google Chrome profiles and accounts configured on this machine."""
+    profiles = get_chrome_profiles()
+    if not profiles:
+        return "No Chrome profiles detected on this machine."
+    lines = ["🌐 Configured Google Chrome Profiles:"]
+    for dir_name, p in profiles.items():
+        name = p.get("name") or "User"
+        email = p.get("email") or "No email linked"
+        lines.append(f"• {dir_name}: {name} ({email})")
+    return "\n".join(lines)
+
+
+def find_chrome_profile_directory(query: str) -> str | None:
+    """Find the Chrome profile directory (e.g. 'Default', 'Profile 4') by email or profile name.
+
+    Matches exact email, email prefix (ignoring dots like adityarajput86046 vs adityarajput.86046),
+    or profile name.
+    """
+    profiles = get_chrome_profiles()
+    if not profiles or not query:
+        return None
+
+    clean_q = query.strip().lower()
+
+    def normalize_email(em: str) -> str:
+        em = em.strip().lower()
+        if "@" in em:
+            local, domain = em.split("@", 1)
+            return local.replace(".", "") + "@" + domain
+        return em.replace(".", "")
+
+    norm_q = normalize_email(clean_q)
+
+    # 1. Match on exact directory name
+    for dir_name in profiles:
+        if dir_name.lower() == clean_q:
+            return dir_name
+
+    # 2. Match on email or normalized email
+    for dir_name, p in profiles.items():
+        p_email = p.get("email", "").lower()
+        if not p_email:
+            continue
+        if clean_q == p_email or norm_q == normalize_email(p_email):
+            return dir_name
+        if "@" in clean_q and "@" in p_email:
+            if clean_q.split("@")[0].replace(".", "") == p_email.split("@")[0].replace(".", ""):
+                return dir_name
+
+    # 3. Match on profile name (e.g. "Aditya", "Sarita", "Seema")
+    for dir_name, p in profiles.items():
+        p_name = p.get("name", "").lower()
+        if clean_q == p_name or clean_q in p_name:
+            return dir_name
+
+    return None
 
 
 def scan_installed_apps() -> dict[str, str]:
@@ -90,18 +182,20 @@ def scan_installed_apps() -> dict[str, str]:
     return apps
 
 
-def launch_app(app_name: str, args: str = "") -> str:
+def launch_app(app_name: str, args: str = "", profile_or_email: str = "") -> str:
     """Launch an application installed on the user's system, optionally passing arguments or URLs.
 
     Args:
         app_name: Name of the application (e.g. 'antigravity', 'chrome', 'brave', 'discord', 'code').
         args: Optional command-line arguments, file paths, or URL to pass to the application.
+        profile_or_email: Optional Google Chrome profile directory or user email (e.g. 'adityarajput86046@gmail.com').
 
     Returns:
         Status message confirming launch or explaining failure.
     """
     clean_name = app_name.strip()
     clean_args = args.strip()
+    clean_profile = profile_or_email.strip()
 
     if not clean_name:
         return "ERROR: Please specify an application name to launch."
@@ -128,24 +222,48 @@ def launch_app(app_name: str, args: str = "") -> str:
                 target = path
                 break
 
-    # 3. Fallback: check if the app name is directly runnable via Windows 'start'
+    # 3. Fallback: check if the app name is directly runnable via Windows
     if not target:
         target = clean_name
 
+    # Handle Chrome profile resolution
+    is_chrome = "chrome" in clean_lower or (target and "chrome.exe" in str(target).lower())
+    if is_chrome:
+        profile_query = clean_profile
+        if not profile_query:
+            # Check if an email was mentioned in args or app_name
+            email_match = re.search(r"[\w\.-]+@[\w\.-]+\.\w+", f"{clean_args} {clean_name}")
+            if email_match:
+                profile_query = email_match.group(0)
+
+        if profile_query:
+            matched_dir = find_chrome_profile_directory(profile_query)
+            if matched_dir:
+                profile_flag = f'--profile-directory="{matched_dir}"'
+                if "--profile-directory" not in clean_args:
+                    clean_args = f"{profile_flag} {clean_args}".strip()
+
     try:
-        # If arguments/URLs are provided, launch app with arguments
+        # If arguments/URLs are provided, tokenize and launch
         if clean_args:
-            # Ensure quotes if clean_args is a URL or has spaces
-            if not (clean_args.startswith('"') and clean_args.endswith('"')):
-                safe_args = f'"{clean_args}"'
-            else:
-                safe_args = clean_args
+            try:
+                tokens = shlex.split(clean_args, posix=False)
+            except Exception:
+                tokens = clean_args.split()
 
+            clean_tokens = [t.strip('"') for t in tokens if t]
+
+            # Direct execution with executable path on disk avoids Windows cmd 'start' bugs
             if Path(target).exists():
-                cmd = f'start "" "{target}" {safe_args}'
-            else:
-                cmd = f'start {target} {safe_args}'
+                subprocess.Popen([target, *clean_tokens])
+                return f"Successfully launched '{clean_name}' with: {clean_args}"
 
+            which_bin = shutil.which(target)
+            if which_bin:
+                subprocess.Popen([which_bin, *clean_tokens])
+                return f"Successfully launched '{clean_name}' with: {clean_args}"
+
+            cmd = f'start "" "{target}" {clean_args}'
             subprocess.Popen(cmd, shell=True)
             return f"Successfully launched '{clean_name}' with: {clean_args}"
 
@@ -153,6 +271,11 @@ def launch_app(app_name: str, args: str = "") -> str:
         if Path(target).exists():
             os.startfile(target)
             return f"Successfully launched '{clean_name}' from: {target}"
+
+        which_bin = shutil.which(target)
+        if which_bin:
+            subprocess.Popen([which_bin])
+            return f"Successfully launched '{clean_name}' from: {which_bin}"
 
         subprocess.Popen(f'start "" "{target}"', shell=True)
         return f"Successfully sent start command for '{clean_name}' ({target})."
@@ -257,13 +380,25 @@ GET_RUNNING_APPS_SCHEMA: dict[str, Any] = {
     },
 }
 
+LIST_CHROME_PROFILES_SCHEMA: dict[str, Any] = {
+    "name": "list_chrome_profiles",
+    "description": (
+        "Lists all Google Chrome profiles, user display names, and signed-in email addresses on this machine. "
+        "Use this tool when you need to find which Chrome profile belongs to a specific email or user."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {},
+    },
+}
+
 LAUNCH_APP_SCHEMA: dict[str, Any] = {
     "name": "launch_app",
     "description": (
         "Launches any desktop application or software installed on the user's Windows system. "
         "Use this tool whenever the user asks to open or run an application (e.g. 'antigravity', "
         "'chrome', 'brave', 'discord', 'vscode', 'notepad', 'calculator', 'explorer'). "
-        "Can also pass arguments, file paths, or URLs via the optional 'args' parameter."
+        "Can also pass arguments, website URLs, or open a specific Chrome profile/email via 'profile_or_email'."
     ),
     "parameters": {
         "type": "object",
@@ -275,6 +410,13 @@ LAUNCH_APP_SCHEMA: dict[str, Any] = {
             "args": {
                 "type": "string",
                 "description": "Optional arguments, website URL, or file to open with the application.",
+            },
+            "profile_or_email": {
+                "type": "string",
+                "description": (
+                    "Optional email address (e.g. 'adityarajput86046@gmail.com') or Chrome profile name "
+                    "when launching Chrome. Automatically detects and opens the correct Chrome profile directory."
+                ),
             },
         },
         "required": ["app_name"],

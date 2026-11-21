@@ -7,18 +7,23 @@ and safely executes tools without crashing the agent loop.
 from typing import Any, Callable
 from agent.tools.get_time import GET_TIME_SCHEMA, get_time
 from agent.tools.file_tools import (
-    READ_FILE_SCHEMA,
-    WRITE_FILE_SCHEMA,
     LIST_DIR_SCHEMA,
-    read_file,
-    write_file,
+    READ_FILE_SCHEMA,
+    SEARCH_ALIAS_SCHEMA,
+    SEARCH_FILES_SCHEMA,
+    WRITE_FILE_SCHEMA,
     list_dir,
+    read_file,
+    search_files,
+    write_file,
 )
 from agent.tools.app_launcher import (
     GET_RUNNING_APPS_SCHEMA,
     LAUNCH_APP_SCHEMA,
+    LIST_CHROME_PROFILES_SCHEMA,
     get_running_apps,
     launch_app,
+    list_chrome_profiles,
 )
 from agent.tools.browser_tools import BROWSE_AND_FILL_SCHEMA, browse_and_fill
 from agent.tools.shell import RUN_SHELL_SCHEMA, run_shell
@@ -48,6 +53,14 @@ REGISTRY: dict[str, dict[str, Any]] = {
         "function": list_dir,
         "schema": LIST_DIR_SCHEMA,
     },
+    "search_files": {
+        "function": search_files,
+        "schema": SEARCH_FILES_SCHEMA,
+    },
+    "search": {
+        "function": search_files,
+        "schema": SEARCH_ALIAS_SCHEMA,
+    },
     "run_shell": {
         "function": run_shell,
         "schema": RUN_SHELL_SCHEMA,
@@ -59,6 +72,10 @@ REGISTRY: dict[str, dict[str, Any]] = {
     "get_running_apps": {
         "function": get_running_apps,
         "schema": GET_RUNNING_APPS_SCHEMA,
+    },
+    "list_chrome_profiles": {
+        "function": list_chrome_profiles,
+        "schema": LIST_CHROME_PROFILES_SCHEMA,
     },
     "web_search": {
         "function": web_search,

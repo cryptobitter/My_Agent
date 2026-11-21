@@ -55,7 +55,7 @@ def test_launch_app_with_url_args(monkeypatch):
     """Verify launch_app handles passing URLs or arguments."""
     executed_cmds = []
 
-    def mock_popen(cmd, shell=True):
+    def mock_popen(cmd, *args, **kwargs):
         executed_cmds.append(cmd)
 
     monkeypatch.setattr(subprocess, "Popen", mock_popen)
@@ -63,12 +63,33 @@ def test_launch_app_with_url_args(monkeypatch):
     # 1. Passing args explicitly
     res1 = launch_app("chrome", args="https://mail.google.com/mail/u/?authuser=adityarajput86046@gmail.com")
     assert "Successfully launched" in res1
-    assert any("chrome" in c and "adityarajput86046@gmail.com" in c for c in executed_cmds)
+    assert any("chrome" in str(c) and "adityarajput86046@gmail.com" in str(c) for c in executed_cmds)
 
     # 2. Passing arguments combined in app_name
     res2 = launch_app("chrome https://mail.google.com/mail/u/?authuser=adityarajput86046@gmail.com")
     assert "Successfully launched" in res2
-    assert any("start" in c and "chrome" in c for c in executed_cmds)
+    assert any("chrome" in str(c) for c in executed_cmds)
+
+
+def test_chrome_profile_matching(monkeypatch):
+    """Verify Chrome profile directory resolution by email or name."""
+    from agent.tools.app_launcher import find_chrome_profile_directory, list_chrome_profiles
+
+    sample_profiles = {
+        "Default": {"directory": "Default", "name": "Aditya", "email": "2k24.cs1b.2412161@gmail.com"},
+        "Profile 4": {"directory": "Profile 4", "name": "Aditya", "email": "adityarajput.86046@gmail.com"},
+        "Profile 6": {"directory": "Profile 6", "name": "Google Developer Group", "email": "gdgoc.psit@gmail.com"},
+    }
+    monkeypatch.setattr("agent.tools.app_launcher.get_chrome_profiles", lambda: sample_profiles)
+
+    # Match normalized email (dots ignored)
+    assert find_chrome_profile_directory("adityarajput86046@gmail.com") == "Profile 4"
+    assert find_chrome_profile_directory("gdgoc.psit@gmail.com") == "Profile 6"
+    assert find_chrome_profile_directory("Profile 4") == "Profile 4"
+
+    profiles_text = list_chrome_profiles()
+    assert "Profile 4" in profiles_text
+    assert "adityarajput.86046@gmail.com" in profiles_text
 
 
 def test_get_running_apps(monkeypatch):

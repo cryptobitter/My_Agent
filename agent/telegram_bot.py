@@ -194,6 +194,22 @@ IGNORE_SYSTEM_FILES = {
     ".ds_store",
     ".gitkeep",
     "ntuser.dat",
+    "bootmgr",
+    "pagefile.sys",
+    "swapfile.sys",
+    "hiberfil.sys",
+}
+
+IGNORE_SYSTEM_EXTENSIONS = {
+    ".ini",
+    ".sys",
+    ".dll",
+    ".tmp",
+    ".lnk",
+    ".bat",
+    ".cmd",
+    ".vbs",
+    ".ps1",
 }
 
 FILLER_WORDS = {
@@ -213,6 +229,8 @@ FILLER_WORDS = {
     "file",
     "get",
     "send",
+    "document",
+    "folder",
 }
 
 
@@ -230,6 +248,16 @@ def _normalize_tokens(text: str) -> list[str]:
     return [w for w in cleaned.split() if w and w not in FILLER_WORDS]
 
 
+def _is_ignorable_file(f: Path, user_has_ext: bool = False) -> bool:
+    """Check if file should be hidden from document searches."""
+    name_lower = f.name.lower()
+    if name_lower in IGNORE_SYSTEM_FILES or name_lower.startswith("."):
+        return True
+    if not user_has_ext and f.suffix.lower() in IGNORE_SYSTEM_EXTENSIONS:
+        return True
+    return False
+
+
 def _find_system_file(query: str) -> Path | None:
     """Locate a requested file by query across workspace and common user folders.
 
@@ -238,11 +266,13 @@ def _find_system_file(query: str) -> Path | None:
     - Unicode dashes (en-dash, em-dash) and punctuation
     - Minor typos and spelling mistakes via fuzzy similarity
     - Missing file extensions
-    - Automatically ignores hidden Windows system files like desktop.ini
+    - Automatically ignores hidden Windows system files (desktop.ini, thumbs.db, shortcuts)
     """
     clean_query = query.strip()
     if not clean_query:
         return None
+
+    user_has_ext = bool(re.search(r"\.[a-zA-Z0-9]{1,5}$", clean_query))
 
     search_dirs = [
         Path.home() / "OneDrive" / "Desktop",
@@ -260,7 +290,7 @@ def _find_system_file(query: str) -> Path | None:
             continue
         try:
             for f in d.iterdir():
-                if f.is_file() and f.name.lower() not in IGNORE_SYSTEM_FILES and not f.name.startswith("."):
+                if f.is_file() and not _is_ignorable_file(f, user_has_ext):
                     if f.name.lower() == raw_lower or f.stem.lower() == raw_lower:
                         return f
         except Exception:
@@ -279,7 +309,7 @@ def _find_system_file(query: str) -> Path | None:
             continue
         try:
             for f in d.iterdir():
-                if not f.is_file() or f.name.lower() in IGNORE_SYSTEM_FILES or f.name.startswith("."):
+                if not f.is_file() or _is_ignorable_file(f, user_has_ext):
                     continue
 
                 f_words = _normalize_tokens(f.stem)
@@ -292,9 +322,12 @@ def _find_system_file(query: str) -> Path | None:
                     if any(qw == fw or SequenceMatcher(None, qw, fw).ratio() >= 0.75 for fw in f_words):
                         matched += 1
 
+                if matched == 0:
+                    continue
+
                 score = matched / len(q_words)
                 # Prioritize non-empty documents and common document formats
-                if f.suffix.lower() in (".pdf", ".docx", ".txt", ".py", ".md", ".json", ".xlsx"):
+                if f.suffix.lower() in (".pdf", ".docx", ".txt", ".py", ".md", ".json", ".xlsx", ".html"):
                     score += 0.05
 
                 if score > best_score and score >= 0.35:
@@ -323,10 +356,32 @@ async def cmd_get(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     target_file = _find_system_file(query)
 
     if not target_file or not target_file.is_file():
-        await update.message.reply_text(
-            f"❌ Could not find any file matching `{query}` on Desktop, Workspace, or Downloads.",
-            parse_mode="Markdown",
-        )
+        available: list[str] = []
+        search_dirs = [
+            Path.home() / "OneDrive" / "Desktop",
+            WORKSPACE_DIR.resolve(),
+            Path.home() / "Downloads",
+        ]
+        for d in search_dirs:
+            if not d.exists():
+                continue
+            try:
+                for f in sorted(d.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
+                    if f.is_file() and not _is_ignorable_file(f):
+                        if f.suffix.lower() in (".pdf", ".docx", ".txt", ".html", ".py", ".md", ".json", ".csv"):
+                            available.append(f"`{f.name}`")
+                            if len(available) >= 5:
+                                break
+            except Exception:
+                pass
+            if len(available) >= 5:
+                break
+
+        msg = f"❌ Could not find any file matching `{query}` on Desktop, Workspace, or Downloads."
+        if available:
+            msg += "\n\n📂 *Available files you can download:*\n" + "\n".join(f"• `/get {fn}`" for fn in available)
+        msg += "\n\n💡 Tip: Use `/files` to see all workspace files."
+        await update.message.reply_text(msg, parse_mode="Markdown")
         return
 
     # Check file size for Telegram 50 MB limit

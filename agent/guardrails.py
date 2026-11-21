@@ -41,7 +41,7 @@ def assess_tool_risk(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
     Returns:
         tuple of (risk_level, reason_description)
     """
-    if tool_name in ("get_time", "read_file", "list_dir", "launch_app", "get_running_apps", "web_search", "fetch_page"):
+    if tool_name in ("get_time", "read_file", "list_dir", "search_files", "search", "launch_app", "get_running_apps", "list_chrome_profiles", "web_search", "fetch_page"):
         return RISK_SAFE, "Read-only inspection, search, or application launch operation."
 
     if tool_name == "browse_and_fill":

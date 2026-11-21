@@ -10,17 +10,33 @@ from agent.config import WORKSPACE_DIR
 
 
 def _resolve_safe_path(rel_path: str) -> Path:
-    """Resolve a relative path and verify it stays strictly inside WORKSPACE_DIR.
+    """Resolve a relative path, safely permitting workspace and user Desktop when requested.
 
     Security (Sandbox Boundary):
     Path traversal attacks happen when user or LLM input contains '..' sequences
     or absolute paths like 'C:\\Windows\\System32'. By resolving the path to its
-    canonical absolute form and verifying that it is relative to WORKSPACE_DIR,
-    we ensure the agent cannot read or write arbitrary system files.
+    canonical absolute form and verifying that it is relative to WORKSPACE_DIR
+    (or specifically the Desktop when explicitly prefixed with 'desktop/'),
+    we prevent escaping to sensitive system directories.
     """
-    # Strip any leading slashes/backslashes to treat it as relative to workspace
-    clean_path = rel_path.lstrip("\\/") if rel_path else "."
-    target_path = (WORKSPACE_DIR / clean_path).resolve()
+    clean_path = rel_path.strip()
+
+    # Check if target is explicitly on Desktop (e.g. 'desktop/form.html')
+    if clean_path.lower().startswith(("desktop/", "desktop\\")):
+        sub_path = clean_path[8:].lstrip("\\/")
+        desktop_dirs = [
+            Path.home() / "OneDrive" / "Desktop",
+            Path.home() / "Desktop",
+        ]
+        for d in desktop_dirs:
+            if d.exists():
+                target = (d / sub_path).resolve()
+                if target.is_relative_to(d.resolve()):
+                    return target
+
+    # Standard workspace resolution
+    clean_workspace_path = clean_path.lstrip("\\/") if clean_path else "."
+    target_path = (WORKSPACE_DIR / clean_workspace_path).resolve()
     workspace_root = WORKSPACE_DIR.resolve()
 
     if not target_path.is_relative_to(workspace_root):
@@ -108,6 +124,54 @@ def list_dir(path: str = ".") -> str:
         return f"ERROR: Failed to list directory '{path}': {exc}"
 
 
+def search_files(query: str, path: str = ".", file_pattern: str = "*") -> str:
+    """Search for text or keyword inside files in workspace or specified directory.
+
+    Args:
+        query: String or keyword to search for.
+        path: Relative directory to search in (default is workspace root '.').
+        file_pattern: File glob pattern (e.g. '*.html', '*.py', '*').
+    """
+    clean_q = query.strip()
+    if not clean_q:
+        return "ERROR: Please provide a query to search for."
+
+    try:
+        target_dir = _resolve_safe_path(path)
+        if not target_dir.is_dir():
+            target_dir = target_dir.parent
+
+        matches: list[str] = []
+        q_lower = clean_q.lower()
+
+        for f in target_dir.rglob(file_pattern):
+            if f.is_file() and not f.name.startswith(".") and f.name != "desktop.ini":
+                try:
+                    text = f.read_text(encoding="utf-8", errors="ignore")
+                    lines = text.splitlines()
+                    for idx, line in enumerate(lines, 1):
+                        if q_lower in line.lower():
+                            rel_name = f.name
+                            try:
+                                rel_name = str(f.relative_to(WORKSPACE_DIR.resolve()))
+                            except Exception:
+                                pass
+                            matches.append(f"{rel_name}:{idx}: {line.strip()[:100]}")
+                            if len(matches) >= 30:
+                                break
+                except Exception:
+                    continue
+            if len(matches) >= 30:
+                break
+
+        if not matches:
+            return f"No matches found for '{query}' in '{path}'."
+
+        return f"Found {len(matches)} match(es) for '{query}':\n" + "\n".join(matches)
+    except Exception as exc:
+        return f"ERROR: Failed to search files: {exc}"
+
+
 # ============================================================================
 # NEUTRAL TOOL SCHEMAS
 # ============================================================================
@@ -158,4 +222,37 @@ LIST_DIR_SCHEMA: dict = {
             }
         },
     },
+}
+
+SEARCH_FILES_SCHEMA: dict = {
+    "name": "search_files",
+    "description": (
+        "Searches for text, code snippets, or keywords inside files across the workspace. "
+        "Returns matching filenames, line numbers, and lines of code. Use this whenever looking for where variables, functions, or text appear in project files."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "The text, keyword, or snippet to search for inside files.",
+            },
+            "path": {
+                "type": "string",
+                "description": "Optional directory to search in (defaults to '.' for workspace root).",
+            },
+            "file_pattern": {
+                "type": "string",
+                "description": "Optional file extension or pattern to filter (e.g. '*.html', '*.py', '*').",
+            },
+        },
+        "required": ["query"],
+    },
+}
+
+# Alias for models that hallucinate 'search'
+SEARCH_ALIAS_SCHEMA: dict = {
+    "name": "search",
+    "description": "Alias for search_files. Searches for text or keywords inside files in the project.",
+    "parameters": SEARCH_FILES_SCHEMA["parameters"],
 }
