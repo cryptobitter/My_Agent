@@ -366,11 +366,14 @@ def _call_groq(
                     finish_reason="tool_calls",
                 )
 
-        # Handle Groq TPM / Rate limit / Request Too Large (413, 429)
-        if any(w in err_msg for w in ("413", "rate_limit", "too large", "tpm", "tokens per minute")):
-            # Attempt 1: Switch to high-capacity model (llama-3.3-70b-versatile or llama-3.1-8b-instant)
-            fallback_model = "llama-3.3-70b-versatile" if kwargs["model"] != "llama-3.3-70b-versatile" else "llama-3.1-8b-instant"
+        # Handle Groq model not found (404) or TPM / Rate limit / Request Too Large (413, 429)
+        if any(w in err_msg for w in ("404", "model_not_found", "does not exist", "413", "rate_limit", "too large", "tpm", "tokens per minute")):
+            available_fallbacks = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+            # Find an alternative model from the available fallbacks
+            fallback_model = next((m for m in available_fallbacks if m != kwargs.get("model")), "qwen/qwen3.8-27b")
+            logging.warning("Groq call failed (%s). Retrying with fallback model %s...", exc, fallback_model)
             kwargs["model"] = fallback_model
+
             # Compact tool outputs in message payload to reduce token count
             compacted_messages = []
             for m in groq_messages:
@@ -383,7 +386,8 @@ def _call_groq(
 
             try:
                 response = client.chat.completions.create(**kwargs)
-            except Exception:
+            except Exception as second_exc:
+                logging.error("Fallback Groq model %s also failed: %s", fallback_model, second_exc)
                 raise exc
         else:
             raise
