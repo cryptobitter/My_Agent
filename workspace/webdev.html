@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Frames Demo – Using &lt;iframe&gt;</title>
+    <style>
+        body, html {margin:0; height:100%;}
+        .container {display:flex; height:100%;}
+        .nav {width:20%; border-right:1px solid #ccc; overflow:auto;}
+        .content {flex:1; overflow:auto;}
+        iframe {border:none; width:100%; height:100%;}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Navigation pane – can hold links that target the content iframe -->
+        <div class="nav">
+            <h3>Menu</h3>
+            <ul>
+                <li><a href="page1.html" target="contentFrame">Page 1</a></li>
+                <li><a href="page2.html" target="contentFrame">Page 2</a></li>
+                <li><a href="https://www.wikipedia.org" target="contentFrame">Wikipedia</a></li>
+            </ul>
+        </div>
+        <!-- Content pane – the iframe that displays the selected page -->
+        <div class="content">
+            <iframe name="contentFrame" src="about:blank"></iframe>
+        </div>
+    </div>
+</body>
+</html>
