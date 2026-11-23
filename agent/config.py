@@ -49,6 +49,11 @@ TELEGRAM_ALLOWED_USERS: str = os.getenv("TELEGRAM_ALLOWED_USERS", "")
 # Autonomous execution flag: if True, executes actions without interactive [y/N] prompts
 AUTO_APPROVE: bool = os.getenv("AUTO_APPROVE", "false").lower() in ("true", "1", "yes")
 
+# Voice Interaction Configuration (Speech-to-Text & Text-to-Speech)
+VOICE_ENABLED: bool = os.getenv("VOICE_ENABLED", "true").lower() in ("true", "1", "yes")
+VOICE_NAME: str = os.getenv("VOICE_NAME", "en-US-ChristopherNeural")
+VOICE_SPEED: str = os.getenv("VOICE_SPEED", "+0%")
+
 # Operational loop limits
 MAX_STEPS: int = 15
 MAX_OUTPUT_TOKENS: int = 4000

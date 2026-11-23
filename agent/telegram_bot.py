@@ -11,9 +11,11 @@ Enables interacting with your personal AI agent from your phone or desktop via T
 import asyncio
 from difflib import SequenceMatcher
 import logging
+import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 from typing import Any
 import uuid
 
@@ -47,6 +49,9 @@ logger = logging.getLogger(__name__)
 
 # Active session tracking per chat_id: chat_id -> session_id
 _chat_sessions: dict[int, str] = {}
+
+# Active voice reply mode per chat_id: chat_id -> bool
+_chat_voice_mode: dict[int, bool] = {}
 
 
 def _get_allowed_user_list() -> list[str]:
@@ -107,6 +112,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "🤖 *Welcome to my-agent on Telegram!*\n\n"
         "I am your personal autonomous AI agent running on your machine.\n\n"
         "⚡ *Commands:*\n"
+        "• `/voice [on|off]` — Toggle voice audio replies\n"
         "• `/new` — Start a fresh conversation session\n"
         "• `/clear` — Clear memory for current chat\n"
         "• `/history` — View recent conversation turns\n"
@@ -116,7 +122,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "• `/stop` — Emergency stop to abort running tasks\n"
         "• `/sync` — Backup workspace and database to Google Drive\n"
         "• `/help` — Show this message\n\n"
-        "💬 *Just send me any message or task to begin!*"
+        "🎙️ *Voice Enabled:* Send me a voice note anytime to talk to me!\n"
+        "💬 *Or just type any message or task to begin!*"
     )
     await update.message.reply_text(welcome_text, parse_mode="Markdown")
 
@@ -505,12 +512,155 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
         await _split_and_send(update, agent_reply)
 
+        # If voice replies are toggled on, synthesize speech and send voice note
+        if _chat_voice_mode.get(chat_id, False):
+            try:
+                from agent.voice import synthesize_speech
+                await update.message.chat.send_action(ChatAction.RECORD_VOICE)
+                voice_path = await loop.run_in_executor(None, lambda: synthesize_speech(agent_reply))
+                if voice_path and voice_path.exists():
+                    try:
+                        with open(voice_path, "rb") as vf:
+                            await update.message.reply_voice(voice=vf, caption="🗣️ *Audio Response*", parse_mode="Markdown")
+                    finally:
+                        voice_path.unlink(missing_ok=True)
+            except Exception as v_err:
+                logger.warning("Could not generate voice reply: %s", v_err)
+
     except Exception as exc:
         logger.exception("Error executing agent loop for Telegram message")
         await update.message.reply_text(f"⚠️ Error running agent: {exc}")
     finally:
         # Reset guardrail handler to default terminal input
         set_approval_handler(None)
+
+
+async def cmd_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /voice [on|off]: toggle voice audio replies."""
+    if not _is_user_authorized(update):
+        return
+
+    chat_id = update.effective_chat.id
+    current_status = _chat_voice_mode.get(chat_id, False)
+
+    arg = context.args[0].lower() if context.args else ""
+    if arg in ("on", "enable", "true", "1"):
+        _chat_voice_mode[chat_id] = True
+    elif arg in ("off", "disable", "false", "0"):
+        _chat_voice_mode[chat_id] = False
+    else:
+        # Toggle
+        _chat_voice_mode[chat_id] = not current_status
+
+    new_status = _chat_voice_mode[chat_id]
+    if new_status:
+        await update.message.reply_text(
+            "🎙️ *Voice Mode: ON*\n"
+            "I will now reply with natural voice notes alongside text summaries.\n"
+            "Send `/voice off` to disable.",
+            parse_mode="Markdown",
+        )
+    else:
+        await update.message.reply_text(
+            "🔇 *Voice Mode: OFF*\n"
+            "I will now reply with text only.\n"
+            "Note: Voice notes you send will still be transcribed and processed!\n"
+            "Send `/voice on` to re-enable audio replies.",
+            parse_mode="Markdown",
+        )
+
+
+async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle incoming voice notes and audio messages from Telegram."""
+    if not _is_user_authorized(update):
+        await update.message.reply_text("⛔ Access Denied.")
+        return
+
+    voice = update.message.voice or update.message.audio
+    if not voice:
+        return
+
+    chat_id = update.effective_chat.id
+    session_id = _get_chat_session(chat_id)
+
+    # Show recording / typing indicator
+    await update.message.chat.send_action(ChatAction.RECORD_VOICE)
+    status_msg = await update.message.reply_text("🎙️ *Listening to your voice note...*", parse_mode="Markdown")
+
+    tmp_voice_file = None
+    try:
+        # 1. Download voice note
+        voice_file = await context.bot.get_file(voice.file_id)
+        suffix = ".ogg" if update.message.voice else ".mp3"
+        tmp_fd, tmp_path_str = tempfile.mkstemp(suffix=suffix)
+        os.close(tmp_fd)
+        tmp_voice_file = Path(tmp_path_str)
+
+        await voice_file.download_to_drive(custom_path=tmp_voice_file)
+
+        # 2. Transcribe with Groq Whisper
+        from agent.voice import synthesize_speech, transcribe_audio
+
+        loop = asyncio.get_running_loop()
+        transcribed_text = await loop.run_in_executor(
+            None,
+            lambda: transcribe_audio(tmp_voice_file),
+        )
+
+        if not transcribed_text:
+            await status_msg.edit_text("⚠️ Could not hear or transcribe any speech in the audio.")
+            return
+
+        # Check for emergency stop keywords
+        clean_text = transcribed_text.strip().lower()
+        if clean_text in ("stop", "cancel", "abort", "halt"):
+            from agent.emergency import request_abort
+            request_abort("Telegram voice stop command received from owner")
+            await status_msg.edit_text("🛑 *EMERGENCY STOP TRIGGERED!*\n\nHalting running task on PC immediately.", parse_mode="Markdown")
+            return
+
+        # Notify user what was heard
+        await status_msg.edit_text(
+            f"🎙️ *Heard:* \"{transcribed_text}\"\n\n⚙️ *Executing task...*",
+            parse_mode="Markdown",
+        )
+
+        # 3. Execute agent loop with transcribed text
+        await update.message.chat.send_action(ChatAction.TYPING)
+        set_approval_handler(_telegram_approval_handler)
+
+        agent_reply = await loop.run_in_executor(
+            None,
+            lambda: run_agent(goal=transcribed_text, session_id=session_id),
+        )
+
+        # 4. Send text response
+        await _split_and_send(update, agent_reply)
+
+        # 5. Generate and send voice reply
+        await update.message.chat.send_action(ChatAction.RECORD_VOICE)
+        voice_reply_path = await loop.run_in_executor(
+            None,
+            lambda: synthesize_speech(agent_reply),
+        )
+        if voice_reply_path and voice_reply_path.exists():
+            try:
+                with open(voice_reply_path, "rb") as vf:
+                    await update.message.reply_voice(
+                        voice=vf,
+                        caption="🗣️ *Audio Response*",
+                        parse_mode="Markdown",
+                    )
+            finally:
+                voice_reply_path.unlink(missing_ok=True)
+
+    except Exception as exc:
+        logger.exception("Error processing voice message")
+        await update.message.reply_text(f"⚠️ Error processing voice message: {exc}")
+    finally:
+        set_approval_handler(None)
+        if tmp_voice_file and tmp_voice_file.exists():
+            tmp_voice_file.unlink(missing_ok=True)
 
 
 # ============================================================================
@@ -546,6 +696,10 @@ def build_telegram_app() -> Application:
     app.add_handler(CommandHandler("cancel", cmd_stop))
     app.add_handler(CommandHandler("sync", cmd_sync))
     app.add_handler(CommandHandler("backup", cmd_sync))
+    app.add_handler(CommandHandler("voice", cmd_voice))
+
+    # Register voice note and audio message handler
+    app.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, handle_voice))
 
     # Register message handler for text prompts
     app.add_handler(MessageHandler(filters.TEXT & (~filters.COMMAND), handle_message))

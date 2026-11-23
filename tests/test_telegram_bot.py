@@ -194,3 +194,29 @@ def test_build_telegram_app_missing_token_raises_value_error():
         with pytest.raises(ValueError) as exc_info:
             build_telegram_app()
         assert "TELEGRAM_BOT_TOKEN is not configured" in str(exc_info.value)
+
+
+def test_cmd_voice_toggle():
+    """Verify /voice toggles voice mode preference."""
+    from agent.telegram_bot import cmd_voice, _chat_voice_mode
+
+    mock_update = MagicMock()
+    mock_update.effective_chat.id = 777
+    mock_update.message.reply_text = AsyncMock()
+    mock_context = MagicMock()
+
+    with patch("agent.telegram_bot._is_user_authorized", return_value=True):
+        # 1. Turn on
+        mock_context.args = ["on"]
+        asyncio.run(cmd_voice(mock_update, mock_context))
+        assert _chat_voice_mode[777] is True
+
+        # 2. Turn off
+        mock_context.args = ["off"]
+        asyncio.run(cmd_voice(mock_update, mock_context))
+        assert _chat_voice_mode[777] is False
+
+        # 3. Toggle
+        mock_context.args = []
+        asyncio.run(cmd_voice(mock_update, mock_context))
+        assert _chat_voice_mode[777] is True
