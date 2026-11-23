@@ -11,18 +11,31 @@ if not "%~1"=="" (
 cls
 echo ================================================================
 echo  🤖 MY AUTONOMOUS AGENT (Windows 11)
-echo  Just type your task and press Enter. (Type 'exit' to quit)
+echo  • Type your task and press Enter
+echo  • OR just press Enter (or type 'v') to SPEAK your task!
+echo  • Type 'exit' to quit
 echo ================================================================
 
 :loop
 echo.
 set "task="
-set /p "task=👉 Task: "
-if "%task%"=="" goto loop
+set /p "task=👉 Task (or press Enter to speak): "
 if /i "%task%"=="exit" goto end
 if /i "%task%"=="quit" goto end
 if /i "%task%"=="clear" (
     cls
+    goto loop
+)
+if "%task%"=="" (
+    python main.py --voice-input
+    goto loop
+)
+if /i "%task%"=="v" (
+    python main.py --voice-input
+    goto loop
+)
+if /i "%task%"=="voice" (
+    python main.py --voice-input
     goto loop
 )
 

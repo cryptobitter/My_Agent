@@ -17,7 +17,7 @@ from agent.config import LLM_PROVIDER, VOICE_ENABLED
 from agent.context import get_system_info, load_primary_rules
 from agent.loop import run_agent
 from agent.memory import clear_session, get_history, list_sessions
-from agent.voice import speak
+from agent.voice import record_audio, speak, transcribe_audio
 
 
 def main() -> None:
@@ -25,8 +25,8 @@ def main() -> None:
     current_session = "default"
     voice_mode = VOICE_ENABLED
 
-    # Support direct one-shot CLI execution:
-    # e.g. python main.py "open chrome" or python main.py --voice "open chrome"
+    # Support direct one-shot CLI execution or voice recording trigger:
+    # e.g. python main.py "open chrome" or python main.py --voice-input
     if len(sys.argv) > 1:
         args = sys.argv[1:]
         session_id = "default"
@@ -35,10 +35,34 @@ def main() -> None:
             one_shot_voice = True
             args = [a for a in args if a not in ("--voice", "-v")]
 
+        is_voice_input = False
+        if "--voice-input" in args or "--record" in args:
+            is_voice_input = True
+            args = [a for a in args if a not in ("--voice-input", "--record")]
+
         if args and args[0] in ("-s", "--session") and len(args) > 2:
             session_id = args[1]
             args = args[2:]
-        goal = " ".join(args).strip()
+
+        if is_voice_input:
+            print("🎙️ Listening (5s)... Speak your task now!")
+            try:
+                wav_path = record_audio(duration=5.0)
+                try:
+                    goal = transcribe_audio(wav_path)
+                finally:
+                    wav_path.unlink(missing_ok=True)
+            except Exception as e:
+                print(f"⚠️ Microphone or transcription error: {e}")
+                return
+
+            if not goal:
+                print("⚠️ No speech detected. Please try again.")
+                return
+            print(f"👉 Heard: \"{goal}\"\n")
+        else:
+            goal = " ".join(args).strip()
+
         if goal:
             response = run_agent(goal=goal, session_id=session_id)
             print(f"\nAgent: {response}\n")
@@ -52,14 +76,30 @@ def main() -> None:
     print(f" User: {sys_info['username']} | Shell: {sys_info['shell']} | Model: {LLM_PROVIDER}")
     print(" Commands: /voice, /new, /clear, /history, /sessions, /rules, /report, /sync, exit")
     print(f" Active Session: {current_session} | Voice Output: {'ON' if voice_mode else 'OFF'}")
+    print(" Tip: Type your task OR hit Enter / 'v' to speak via microphone!")
     print("=" * 64)
 
     while True:
         try:
             user_input = input(f"\nYou [{current_session}]: ").strip()
 
-            if not user_input:
-                continue
+            # If user presses enter on empty prompt or types 'v', trigger voice input!
+            if not user_input or user_input.lower() in ("v", "/v"):
+                print("🎙️ Listening (5s)... Speak your task now!")
+                try:
+                    wav_path = record_audio(duration=5.0)
+                    try:
+                        user_input = transcribe_audio(wav_path)
+                    finally:
+                        wav_path.unlink(missing_ok=True)
+                except Exception as e:
+                    print(f"⚠️ Audio error: {e}")
+                    continue
+
+                if not user_input:
+                    print("⚠️ No speech detected. Please try again.")
+                    continue
+                print(f"👉 Heard: \"{user_input}\"")
 
             # Command handling
             cmd = user_input.lower()
