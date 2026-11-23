@@ -175,34 +175,45 @@ def transcribe_audio(audio_path: str | Path) -> str:
 
 
 def play_audio(audio_path: str | Path, wait: bool = True) -> None:
-    """Play audio file on Windows natively via PowerShell MediaPlayer.
+    """Play audio file (.mp3 or .wav) on Windows using native MCI Multimedia API.
 
-    Args:
-        audio_path: Path to audio file (.mp3 or .wav).
-        wait: If True, blocks until audio finishes playing.
+    100% native Windows C API (winmm.dll), zero external processes, zero dependencies.
     """
     path = Path(audio_path).resolve()
     if not path.exists():
         return
 
-    # Use native Windows MediaPlayer via PowerShell for invisible background playback
-    escaped_uri = path.as_uri()
-    ps_script = (
-        "Add-Type -AssemblyName presentationCore; "
-        f"$m = New-Object System.Windows.Media.MediaPlayer; "
-        f"$m.Open([System.Uri]'{escaped_uri}'); "
-        "$m.Play(); "
-        "Start-Sleep -Milliseconds 400; "
-        "while ($m.NaturalDuration.HasTimeSpan -and ($m.Position -lt $m.NaturalDuration.TimeSpan)) { "
-        "Start-Sleep -Milliseconds 150; "
-        "}"
-    )
+    try:
+        import ctypes
+        import threading
+        import time
+        import uuid
 
-    cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script]
-    if wait:
-        subprocess.run(cmd, capture_output=True)
-    else:
-        subprocess.Popen(cmd)
+        winmm = ctypes.windll.winmm
+        alias = f"agent_voice_{uuid.uuid4().hex[:6]}"
+        open_cmd = f'open "{str(path)}" type mpegvideo alias {alias}'
+        res_open = winmm.mciSendStringW(open_cmd, None, 0, 0)
+        if res_open != 0:
+            logger.warning("MCI open returned error code: %s", res_open)
+            return
+
+        play_flag = "wait" if wait else ""
+        play_cmd = f"play {alias} {play_flag}".strip()
+        winmm.mciSendStringW(play_cmd, None, 0, 0)
+
+        if wait:
+            winmm.mciSendStringW(f"close {alias}", None, 0, 0)
+        else:
+            def auto_close():
+                time.sleep(15)
+                try:
+                    winmm.mciSendStringW(f"close {alias}", None, 0, 0)
+                except Exception:
+                    pass
+            threading.Thread(target=auto_close, daemon=True).start()
+
+    except Exception as exc:
+        logger.warning("Native MCI audio playback failed: %s", exc)
 
 
 def record_audio(duration: float = 5.0, sample_rate: int = 16000) -> Path:
