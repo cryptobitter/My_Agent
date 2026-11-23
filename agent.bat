@@ -16,7 +16,7 @@ cls
 echo ================================================================
 echo  🤖 MY AUTONOMOUS AGENT (Windows 11)
 echo  📱 Telegram Bot: ONLINE (https://t.me/aditya_ai_agent_bot)
-echo  🎙️ Voice Input & Output: ACTIVE
+echo  🎙️ Voice Input and Output: ACTIVE
 echo  ----------------------------------------------------------------
 echo  • Type your task and press Enter
 echo  • OR just press Enter (or type 'v') to SPEAK your task!
