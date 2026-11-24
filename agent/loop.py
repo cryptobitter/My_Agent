@@ -44,6 +44,9 @@ from agent.tools import get_tool_schemas, run_tool
 # Imported from web_search to keep the definition in one place.
 from agent.tools.web_search import _UNTRUSTED_MARKER
 
+# Phase 7: append-only audit log
+from agent.audit import AuditTimer, log_tool_call
+
 
 def _is_tainted_content(text: str) -> bool:
     """Return True if ``text`` contains untrusted web content markers."""
@@ -104,6 +107,8 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
     # Phase 5: tainted flag — set when untrusted web content enters the context
     tainted: bool = False
     taint_reason: str = ""
+    # Phase 7: determine invocation source for audit records
+    audit_source = "telegram" if session_id and session_id.startswith("tg_") else "terminal"
 
     start_emergency_listener()
 
@@ -228,6 +233,17 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
                         denied_msg = (
                             f"USER_DENIED: The user denied permission to execute tool '{tc.name}'."
                         )
+                        # Phase 7: audit the denial
+                        log_tool_call(
+                            session_id=session_id,
+                            tool=tc.name,
+                            args=tc.args,
+                            risk_level=risk_level,
+                            approval_decision="denied",
+                            source=audit_source,
+                            result_status="denied",
+                            duration_ms=0.0,
+                        )
                         report.record_action(
                             step=step,
                             tool_name=tc.name,
@@ -246,8 +262,20 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
                             save_message(session_id=session_id, message=denied_turn)
                         continue
 
-                result = run_tool(name=tc.name, args=tc.args)
+                # Phase 7: audit the tool call with timing
+                _needs_human = needs_approval(tool_name=tc.name, args=tc.args) or force_approval_due_to_taint
+                _approval_decision = "approved" if _needs_human else "auto"
+                with AuditTimer(
+                    session_id=session_id,
+                    tool=tc.name,
+                    args=tc.args,
+                    risk_level=risk_level,
+                    approval_decision=_approval_decision,
+                    source=audit_source,
+                ) as _audit:
+                    result = run_tool(name=tc.name, args=tc.args)
                 status = "error" if result.startswith("ERROR:") else "success"
+                _audit.write(result_status=status)
                 report.record_action(
                     step=step,
                     tool_name=tc.name,
