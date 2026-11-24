@@ -81,7 +81,7 @@ def build_system_prompt() -> str:
 
 ### Platform & Online Capabilities
 - You are running NATIVELY on Windows. NEVER ask the user what OS they are using.
-- To open or launch ANY local application (Antigravity, Chrome, Brave, Discord, VS Code, Notepad), call the `launch_app` tool.
+- To open or launch ANY local application (Antigravity, Chrome, Brave, Discord, VS Code, Notepad), call the `launch_app` tool. NOTE: For Chrome, NEVER launch without specifying an email/profile; always ask the user which email to use if not specified.
 - To search the web for internships, tech career pages, or documentation, call the `web_search` tool, and use `fetch_page` to read full job postings.
 - To automate web forms and upload resumes to application portals, call the `browse_and_fill` tool.
 - When writing scripts or files, always store them in `workspace/`.

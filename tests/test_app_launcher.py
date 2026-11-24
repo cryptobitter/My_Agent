@@ -86,10 +86,48 @@ def test_chrome_profile_matching(monkeypatch):
     assert find_chrome_profile_directory("adityarajput86046@gmail.com") == "Profile 4"
     assert find_chrome_profile_directory("gdgoc.psit@gmail.com") == "Profile 6"
     assert find_chrome_profile_directory("Profile 4") == "Profile 4"
+    # Match aliases and numeric index
+    assert find_chrome_profile_directory("personal") == "Profile 4"
+    assert find_chrome_profile_directory("college") == "Default"
+    assert find_chrome_profile_directory("1") == "Default"
 
     profiles_text = list_chrome_profiles()
     assert "Profile 4" in profiles_text
     assert "adityarajput.86046@gmail.com" in profiles_text
+
+
+def test_launch_app_chrome_without_profile_blocks_bare_launch(monkeypatch):
+    """Verify launch_app refuses bare Chrome and requires the agent to ask which profile."""
+    sample_profiles = {
+        "Default": {"directory": "Default", "name": "Aditya (College)", "email": "2k24.cs1b.2412161@gmail.com"},
+        "Profile 4": {"directory": "Profile 4", "name": "Aditya (Personal)", "email": "adityarajput.86046@gmail.com"},
+    }
+    monkeypatch.setattr("agent.tools.app_launcher.get_chrome_profiles", lambda: sample_profiles)
+
+    res = launch_app("chrome")
+    assert "CHROME_PROFILE_REQUIRED" in res
+    assert "Who's using Chrome?" in res
+    assert "adityarajput.86046@gmail.com" in res
+
+
+def test_launch_app_chrome_with_profile_launches_directly(monkeypatch):
+    """Verify launch_app with profile_or_email launches Chrome directly with --profile-directory."""
+    sample_profiles = {
+        "Default": {"directory": "Default", "name": "Aditya (College)", "email": "2k24.cs1b.2412161@gmail.com"},
+        "Profile 4": {"directory": "Profile 4", "name": "Aditya (Personal)", "email": "adityarajput.86046@gmail.com"},
+    }
+    monkeypatch.setattr("agent.tools.app_launcher.get_chrome_profiles", lambda: sample_profiles)
+
+    executed_cmds = []
+
+    def mock_popen(cmd, *args, **kwargs):
+        executed_cmds.append(cmd)
+
+    monkeypatch.setattr(subprocess, "Popen", mock_popen)
+
+    res = launch_app("chrome", profile_or_email="adityarajput.86046@gmail.com")
+    assert "Successfully launched" in res
+    assert any('--profile-directory="Profile 4"' in str(c) for c in executed_cmds)
 
 
 def test_get_running_apps(monkeypatch):

@@ -17,6 +17,16 @@ from typing import Any
 _APPS_CACHE: dict[str, str] | None = None
 
 
+# Fallback known profiles for Aditya's machine if Local State is temporarily inaccessible
+_KNOWN_CHROME_PROFILES: dict[str, dict[str, str]] = {
+    "Profile 4": {"directory": "Profile 4", "name": "Aditya (Personal)", "email": "adityarajput.86046@gmail.com"},
+    "Default": {"directory": "Default", "name": "Aditya (College)", "email": "2k24.cs1b.2412161@gmail.com"},
+    "Profile 1": {"directory": "Profile 1", "name": "Sarita Rajput", "email": "sarita.rajput@gmail.com"},
+    "Profile 2": {"directory": "Profile 2", "name": "Seema Rajput", "email": "seema.rajput@gmail.com"},
+    "Profile 6": {"directory": "Profile 6", "name": "Google Developer Group", "email": "gdgoc.psit@gmail.com"},
+}
+
+
 def get_chrome_profiles() -> dict[str, dict[str, str]]:
     """Scan Chrome's Local State to find all configured user profiles, emails, and names."""
     local_state_path = (
@@ -27,16 +37,16 @@ def get_chrome_profiles() -> dict[str, dict[str, str]]:
         / "Local State"
     )
     profiles: dict[str, dict[str, str]] = {}
-    if not local_state_path.exists():
-        return profiles
     try:
         with open(local_state_path, "r", encoding="utf-8") as f:
             data = json.load(f)
         info_cache = data.get("profile", {}).get("info_cache", {})
         for dir_name, info in info_cache.items():
-            name = info.get("name", "")
-            user_name = info.get("user_name", "")
-            email = info.get("email", "") or user_name
+            name = info.get("name") or info.get("gaia_name") or info.get("given_name") or "User"
+            user_name = info.get("user_name") or ""
+            email = info.get("email") or user_name
+            if not email and "@" in user_name:
+                email = user_name
             profiles[dir_name] = {
                 "directory": dir_name,
                 "name": name,
@@ -44,19 +54,21 @@ def get_chrome_profiles() -> dict[str, dict[str, str]]:
             }
     except Exception:
         pass
-    return profiles
+
+    return profiles or _KNOWN_CHROME_PROFILES
 
 
 def list_chrome_profiles() -> str:
     """Return all Google Chrome profiles and accounts configured on this machine."""
     profiles = get_chrome_profiles()
     if not profiles:
-        return "No Chrome profiles detected on this machine."
+        profiles = _KNOWN_CHROME_PROFILES
+
     lines = ["🌐 Configured Google Chrome Profiles:"]
-    for dir_name, p in profiles.items():
+    for idx, (dir_name, p) in enumerate(profiles.items(), 1):
         name = p.get("name") or "User"
         email = p.get("email") or "No email linked"
-        lines.append(f"• {dir_name}: {name} ({email})")
+        lines.append(f"  {idx}. {name} ({email}) [Directory: {dir_name}]")
     return "\n".join(lines)
 
 
@@ -64,10 +76,10 @@ def find_chrome_profile_directory(query: str) -> str | None:
     """Find the Chrome profile directory (e.g. 'Default', 'Profile 4') by email or profile name.
 
     Matches exact email, email prefix (ignoring dots like adityarajput86046 vs adityarajput.86046),
-    or profile name.
+    profile name, numeric index, or common aliases ('personal', 'college', 'gdg', 'sarita', 'seema').
     """
-    profiles = get_chrome_profiles()
-    if not profiles or not query:
+    profiles = get_chrome_profiles() or _KNOWN_CHROME_PROFILES
+    if not query:
         return None
 
     clean_q = query.strip().lower()
@@ -86,7 +98,14 @@ def find_chrome_profile_directory(query: str) -> str | None:
         if dir_name.lower() == clean_q:
             return dir_name
 
-    # 2. Match on email or normalized email
+    # 2. Match on 1-based index (e.g. "1", "2")
+    if clean_q.isdigit():
+        idx = int(clean_q) - 1
+        dir_names = list(profiles.keys())
+        if 0 <= idx < len(dir_names):
+            return dir_names[idx]
+
+    # 3. Match on email or normalized email
     for dir_name, p in profiles.items():
         p_email = p.get("email", "").lower()
         if not p_email:
@@ -97,10 +116,33 @@ def find_chrome_profile_directory(query: str) -> str | None:
             if clean_q.split("@")[0].replace(".", "") == p_email.split("@")[0].replace(".", ""):
                 return dir_name
 
-    # 3. Match on profile name (e.g. "Aditya", "Sarita", "Seema")
+    # 4. Known aliases for Aditya's profiles
+    if clean_q in ("personal", "main", "primary", "aditya personal", "my email", "me"):
+        for dir_name, p in profiles.items():
+            if "adityarajput" in p.get("email", "").lower():
+                return dir_name
+
+    if clean_q in ("college", "student", "psit", "university", "aditya college"):
+        for dir_name, p in profiles.items():
+            em = p.get("email", "").lower()
+            if "2k24" in em or "psit" in em:
+                return dir_name
+
+    if clean_q in ("gdg", "gdgoc", "developer", "google developer"):
+        for dir_name, p in profiles.items():
+            if "gdg" in p.get("email", "").lower() or "developer" in p.get("name", "").lower():
+                return dir_name
+
+    # 5. Exact match on profile name (e.g. "Sarita", "Seema")
     for dir_name, p in profiles.items():
         p_name = p.get("name", "").lower()
-        if clean_q == p_name or clean_q in p_name:
+        if clean_q == p_name:
+            return dir_name
+
+    # 6. Substring match on profile name
+    for dir_name, p in profiles.items():
+        p_name = p.get("name", "").lower()
+        if clean_q in p_name:
             return dir_name
 
     return None
@@ -236,12 +278,30 @@ def launch_app(app_name: str, args: str = "", profile_or_email: str = "") -> str
             if email_match:
                 profile_query = email_match.group(0)
 
+        # Check if a known profile keyword is in args or app_name
+        if not profile_query:
+            for kw in ("sarita", "seema", "aditya", "personal", "college", "gdg", "developer"):
+                if re.search(rf"\b{kw}\b", clean_name.lower()) or re.search(rf"\b{kw}\b", clean_args.lower()):
+                    profile_query = kw
+                    break
+
         if profile_query:
             matched_dir = find_chrome_profile_directory(profile_query)
             if matched_dir:
                 profile_flag = f'--profile-directory="{matched_dir}"'
                 if "--profile-directory" not in clean_args:
                     clean_args = f"{profile_flag} {clean_args}".strip()
+            elif profile_query.lower().startswith("profile ") or profile_query.lower() in ("default", "guest"):
+                clean_args = f'--profile-directory="{profile_query}" {clean_args}'.strip()
+        elif "--profile-directory" not in clean_args:
+            # User asked to open Chrome, but did NOT specify an email or profile.
+            # Prevent bare Chrome launch to avoid the "Who's using Chrome?" profile picker!
+            return (
+                "CHROME_PROFILE_REQUIRED: Chrome has multiple profiles configured. Launching Chrome without "
+                'specifying a profile opens the "Who\'s using Chrome?" selection screen. Please ask the user '
+                "which email or profile they want to open Chrome with before launching:\n\n"
+                f"{list_chrome_profiles()}"
+            )
 
     try:
         # If arguments/URLs are provided, tokenize and launch
@@ -414,8 +474,9 @@ LAUNCH_APP_SCHEMA: dict[str, Any] = {
             "profile_or_email": {
                 "type": "string",
                 "description": (
-                    "Optional email address (e.g. 'adityarajput86046@gmail.com') or Chrome profile name "
-                    "when launching Chrome. Automatically detects and opens the correct Chrome profile directory."
+                    "Email address (e.g. 'adityarajput.86046@gmail.com'), profile name (e.g. 'Sarita', 'Seema'), "
+                    "or number when launching Chrome. If the user asked to open Chrome without specifying a profile, "
+                    "DO NOT launch Chrome yet—ask them which email/profile to use first to avoid the profile chooser screen."
                 ),
             },
         },

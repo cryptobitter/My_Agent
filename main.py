@@ -85,9 +85,9 @@ def main() -> None:
 
             # If user presses enter on empty prompt or types 'v', trigger voice input!
             if not user_input or user_input.lower() in ("v", "/v"):
-                print("🎙️ Listening (5s)... Speak your task now!")
+                print("🎙️ Listening (6s)... Speak your task now!")
                 try:
-                    wav_path = record_audio(duration=5.0)
+                    wav_path = record_audio(duration=6.0)
                     try:
                         user_input = transcribe_audio(wav_path)
                     finally:
