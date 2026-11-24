@@ -36,6 +36,23 @@ def test_clean_text_for_speech():
     assert "created the requested file" in cleaned
 
 
+def test_clean_text_for_speech_strips_execution_report_and_equals():
+    """Verify that execution report and repeated equals signs are never read out."""
+    sample = (
+        "Chrome has been launched.\n"
+        "================================================================\n"
+        " 📋 TASK EXECUTION REPORT\n"
+        "================================================================\n"
+        " • Status: Completed\n"
+        " • Goal: open chrome\n"
+        "================================================================"
+    )
+    cleaned = clean_text_for_speech(sample)
+    assert "=" not in cleaned
+    assert "TASK EXECUTION REPORT" not in cleaned
+    assert cleaned.strip() == "Chrome has been launched."
+
+
 def test_synthesize_speech_creates_file(tmp_path):
     """Verify speech synthesis creates an audio file."""
     out_file = tmp_path / "speech_test.mp3"

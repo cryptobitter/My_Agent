@@ -21,31 +21,54 @@ from agent.config import GROQ_API_KEY, VOICE_ENABLED, VOICE_NAME, VOICE_SPEED
 logger = logging.getLogger(__name__)
 
 
+def play_beep(freq: int = 1200, duration_ms: int = 120) -> None:
+    """Play a short audible tone on Windows to signal microphone state."""
+    try:
+        import winsound
+        winsound.Beep(freq, duration_ms)
+    except Exception:
+        pass
+
+
 def clean_text_for_speech(text: str, max_words: int = 70) -> str:
     """Format and simplify agent response text for natural human speech.
 
-    Removes code blocks, markdown punctuation, file paths, URLs, and tables,
-    keeping only the conversational response and summary.
+    Removes task execution report banners, equals signs, code blocks,
+    markdown punctuation, file paths, URLs, and tables, keeping only
+    the conversational response and summary.
     """
     if not text:
         return ""
 
-    # 1. Remove fenced code blocks first
-    cleaned = re.sub(r"```[\s\S]*?```", " [Code generated in file] ", text)
-    # 2. Remove inline code backticks: `code` -> code
+    raw = text
+
+    # 1. Strip terminal summary / execution report banners before processing
+    for marker in ("TASK EXECUTION REPORT", "Task Execution Report", "=================", "-----------------"):
+        if marker in raw:
+            raw = raw.split(marker)[0]
+
+    # 2. Remove fenced code blocks first
+    cleaned = re.sub(r"```[\s\S]*?```", " [Code generated in file] ", raw)
+    # 3. Remove inline code backticks: `code` -> code
     cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
-    # 3. Remove markdown links: [text](url) -> text
+    # 4. Remove markdown links: [text](url) -> text
     cleaned = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", cleaned)
-    # 4. Remove raw URLs
+    # 5. Remove raw URLs
     cleaned = re.sub(r"https?://\S+", "", cleaned)
-    # 5. Remove markdown headers (#, ##, etc.) anywhere or at start of lines
+    # 6. Remove markdown headers (#, ##, etc.) anywhere or at start of lines
     cleaned = re.sub(r"#+\s*", "", cleaned)
-    # 6. Remove list markers (-, *, •) at start of line
+    # 7. Remove list markers (-, *, •) at start of line
     cleaned = re.sub(r"(?m)^\s*[\*\-•]\s*", "", cleaned)
-    # 7. Remove markdown bold/italics
-    cleaned = re.sub(r"[\*_]{1,3}", "", cleaned)
-    # 8. Clean up whitespace
+    # 8. Remove repeated delimiter symbols (=, -, _, ~) so it never reads out "equals equals equals"
+    cleaned = re.sub(r"[=\-_~]{2,}", " ", cleaned)
+    # 9. Remove all markdown bold/italics and standalone symbols (*, _, =, ~)
+    cleaned = re.sub(r"[\*_=~]", "", cleaned)
+    # 10. Clean up whitespace
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    # If the text is empty after stripping the report block, fallback to polite confirmation
+    if not cleaned or cleaned in ("=", "-"):
+        cleaned = "Task completed successfully."
 
     # If the response is very long, cap to first few sentences for speech
     words = cleaned.split()
@@ -216,12 +239,13 @@ def play_audio(audio_path: str | Path, wait: bool = True) -> None:
         logger.warning("Native MCI audio playback failed: %s", exc)
 
 
-def record_audio(duration: float = 5.0, sample_rate: int = 16000) -> Path:
+def record_audio(duration: float = 6.0, sample_rate: int = 16000, beep: bool = True) -> Path:
     """Record audio from the default Windows microphone.
 
     Args:
         duration: Recording duration in seconds.
         sample_rate: Sampling frequency in Hz (16kHz recommended for Whisper).
+        beep: Whether to play a start and stop audio cue.
 
     Returns:
         Path to the temporary recorded .wav file.
@@ -229,6 +253,10 @@ def record_audio(duration: float = 5.0, sample_rate: int = 16000) -> Path:
     import sounddevice as sd
 
     total_samples = int(duration * sample_rate)
+
+    if beep:
+        play_beep(1200, 120)  # Start cue
+
     # Record mono 16-bit PCM audio
     recording = sd.rec(
         total_samples,
@@ -237,6 +265,9 @@ def record_audio(duration: float = 5.0, sample_rate: int = 16000) -> Path:
         dtype="int16",
     )
     sd.wait()
+
+    if beep:
+        play_beep(800, 120)  # End cue
 
     tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
     wav_path = Path(tmp.name)
