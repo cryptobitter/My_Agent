@@ -9,7 +9,10 @@ Enables interacting with your personal AI agent from your phone or desktop via T
 """
 
 import asyncio
+import concurrent.futures
+from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
 from difflib import SequenceMatcher
+import json
 import logging
 import os
 from pathlib import Path
@@ -19,11 +22,12 @@ import tempfile
 from typing import Any
 import uuid
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ChatAction
 from telegram.ext import (
     Application,
     ApplicationBuilder,
+    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -53,22 +57,33 @@ _chat_sessions: dict[int, str] = {}
 # Active voice reply mode per chat_id: chat_id -> bool
 _chat_voice_mode: dict[int, bool] = {}
 
+# Pending approval requests: request_id -> {"future": Future, "chat_id": int, "user_id": int, "tool_name": str}
+_pending_approvals: dict[str, dict[str, Any]] = {}
+
+# Active Telegram execution context: bot, loop, chat_id, user_id
+_current_telegram_context: dict[str, Any] = {}
+
+TELEGRAM_APPROVAL_TIMEOUT: int = int(os.getenv("TELEGRAM_APPROVAL_TIMEOUT", "120"))
+
 
 def _get_allowed_user_list() -> list[str]:
     """Parse comma-separated list of allowed user IDs / usernames."""
-    if not TELEGRAM_ALLOWED_USERS:
+    raw = os.getenv("TELEGRAM_ALLOWED_USERS") or TELEGRAM_ALLOWED_USERS or ""
+    if not raw.strip():
         return []
-    return [u.strip().lstrip("@").lower() for u in TELEGRAM_ALLOWED_USERS.split(",") if u.strip()]
+    return [u.strip().lstrip("@").lower() for u in raw.split(",") if u.strip()]
 
 
 def _is_user_authorized(update: Update) -> bool:
     """Verify if the sender is on the allowed list.
 
-    If TELEGRAM_ALLOWED_USERS is empty, all users are permitted.
+    Fail-closed: If TELEGRAM_ALLOWED_USERS is empty, NOBODY is authorized.
+    Prefer matching immutable numeric user IDs.
     """
     allowed = _get_allowed_user_list()
     if not allowed:
-        return True
+        logger.warning("Rejecting Telegram access: TELEGRAM_ALLOWED_USERS is empty.")
+        return False
 
     user = update.effective_user
     if not user:
@@ -255,75 +270,102 @@ def _normalize_tokens(text: str) -> list[str]:
     return [w for w in cleaned.split() if w and w not in FILLER_WORDS]
 
 
-def _is_ignorable_file(f: Path, user_has_ext: bool = False) -> bool:
-    """Check if file should be hidden from document searches."""
+def _get_allowed_system_directories() -> list[Path]:
+    """Return strictly allowed directories for /get."""
+    dirs = [
+        WORKSPACE_DIR.resolve(),
+        (Path.home() / "Desktop").resolve(),
+        (Path.home() / "OneDrive" / "Desktop").resolve(),
+        (Path.home() / "Documents").resolve(),
+        (Path.home() / "OneDrive" / "Documents").resolve(),
+        (Path.home() / "Downloads").resolve(),
+    ]
+    return [d for d in dirs if d.exists()]
+
+
+def _is_forbidden_system_file(f: Path) -> bool:
+    """Check if a file is strictly forbidden from being sent."""
     name_lower = f.name.lower()
-    if name_lower in IGNORE_SYSTEM_FILES or name_lower.startswith("."):
+    # Hidden files
+    if name_lower.startswith("."):
         return True
-    if not user_has_ext and f.suffix.lower() in IGNORE_SYSTEM_EXTENSIONS:
+    # Secrets and environment files
+    if name_lower == ".env" or name_lower.startswith(".env."):
+        return True
+    # Database files
+    if name_lower.endswith(".db") or name_lower.endswith(".sqlite") or name_lower.endswith(".sqlite3"):
+        return True
+    # Git contents
+    for part in f.parts:
+        if part.lower() == ".git":
+            return True
+    # Windows system / shortcut files
+    if name_lower in IGNORE_SYSTEM_FILES or f.suffix.lower() in IGNORE_SYSTEM_EXTENSIONS:
         return True
     return False
 
 
-def _find_system_file(query: str) -> Path | None:
-    """Locate a requested file by query across workspace and common user folders.
+def _is_path_in_allowed_dirs(f: Path, allowed_dirs: list[Path]) -> bool:
+    """Ensure path resolves to within one of the allowed directories."""
+    try:
+        resolved = f.resolve()
+        for base in allowed_dirs:
+            if resolved.is_relative_to(base):
+                return True
+    except Exception:
+        pass
+    return False
 
-    Supports:
-    - Multi-word filenames and conversational filler phrases ("It's on the desktop")
-    - Unicode dashes (en-dash, em-dash) and punctuation
-    - Minor typos and spelling mistakes via fuzzy similarity
-    - Missing file extensions
-    - Automatically ignores hidden Windows system files (desktop.ini, thumbs.db, shortcuts)
+
+def _find_system_file_with_status(query: str) -> tuple[Path | None, Path | None]:
+    """Locate a requested file by query.
+
+    Returns:
+        tuple (exact_file, candidate_file)
+        - exact_file is non-None ONLY if the user query was an exact match for filename or stem.
+        - candidate_file is non-None if a fuzzy match was found that requires confirmation.
     """
     clean_query = query.strip()
     if not clean_query:
-        return None
+        return None, None
 
+    # Immediate rejection of sensitive names
+    q_lower = clean_query.lower()
+    if q_lower.startswith(".env") or q_lower.endswith((".db", ".sqlite", ".sqlite3")) or ".git" in q_lower:
+        return None, None
+
+    allowed_dirs = _get_allowed_system_directories()
+    raw_lower = clean_query.lower()
     user_has_ext = bool(re.search(r"\.[a-zA-Z0-9]{1,5}$", clean_query))
 
-    search_dirs = [
-        Path.home() / "OneDrive" / "Desktop",
-        Path.home() / "Desktop",
-        WORKSPACE_DIR.resolve(),
-        Path.home() / "Downloads",
-        Path.home() / "OneDrive" / "Documents",
-        Path.home() / "Documents",
-    ]
-
-    # 1. Exact match check (if user passed an exact filename like "resume.pdf")
-    raw_lower = clean_query.lower()
-    for d in search_dirs:
-        if not d.exists():
-            continue
+    # 1. Exact match check
+    for d in allowed_dirs:
         try:
             for f in d.iterdir():
-                if f.is_file() and not _is_ignorable_file(f, user_has_ext):
+                if f.is_file() and not _is_forbidden_system_file(f) and _is_path_in_allowed_dirs(f, allowed_dirs):
                     if f.name.lower() == raw_lower or f.stem.lower() == raw_lower:
-                        return f
+                        return f, None
         except Exception:
             continue
 
-    # 2. Token-based fuzzy matching
+    # 2. Token-based fuzzy candidate search (requires confirmation, NEVER sent silently)
     q_words = _normalize_tokens(clean_query)
     if not q_words:
-        return None
+        return None, None
 
-    best_file: Path | None = None
+    best_candidate: Path | None = None
     best_score: float = 0.0
 
-    for d in search_dirs:
-        if not d.exists():
-            continue
+    for d in allowed_dirs:
         try:
             for f in d.iterdir():
-                if not f.is_file() or _is_ignorable_file(f, user_has_ext):
+                if not f.is_file() or _is_forbidden_system_file(f) or not _is_path_in_allowed_dirs(f, allowed_dirs):
                     continue
 
                 f_words = _normalize_tokens(f.stem)
                 if not f_words:
                     continue
 
-                # Count query words matching file words (exact or close fuzzy match >= 0.75)
                 matched = 0
                 for qw in q_words:
                     if any(qw == fw or SequenceMatcher(None, qw, fw).ratio() >= 0.75 for fw in f_words):
@@ -333,48 +375,64 @@ def _find_system_file(query: str) -> Path | None:
                     continue
 
                 score = matched / len(q_words)
-                # Prioritize non-empty documents and common document formats
                 if f.suffix.lower() in (".pdf", ".docx", ".txt", ".py", ".md", ".json", ".xlsx", ".html"):
                     score += 0.05
 
                 if score > best_score and score >= 0.35:
                     best_score = score
-                    best_file = f
+                    best_candidate = f
         except Exception:
             continue
 
-    return best_file
+    return None, best_candidate
+
+
+def _find_system_file(query: str) -> Path | None:
+    """Backward compatibility helper: only returns file on EXACT match (no silent fuzzy dispatch)."""
+    exact, _ = _find_system_file_with_status(query)
+    return exact
 
 
 async def cmd_get(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle /get <filename>: send file as Telegram document."""
     if not _is_user_authorized(update):
+        await update.message.reply_text("⛔ Access Denied.")
         return
 
     if not context.args:
         await update.message.reply_text(
-            "⚠️ Usage: `/get <filename>` (e.g. `/get resume.pdf` or `/get Sparks of Weight-space`)",
+            "⚠️ Usage: `/get <filename>` (e.g. `/get resume.pdf`)",
             parse_mode="Markdown",
         )
         return
 
-    # Join all arguments to support files with spaces
     query = " ".join(context.args).strip()
-    target_file = _find_system_file(query)
+    clean_lower = query.lower()
 
-    if not target_file or not target_file.is_file():
+    # Block sensitive patterns
+    if clean_lower.startswith(".env") or clean_lower.endswith((".db", ".sqlite", ".sqlite3")) or ".git" in clean_lower:
+        await update.message.reply_text("⛔ Access Denied: Cannot access sensitive, database, or hidden files.")
+        return
+
+    exact_file, candidate_file = _find_system_file_with_status(query)
+
+    # If fuzzy candidate matched but not exact, ASK FOR CONFIRMATION
+    if candidate_file and not exact_file:
+        await update.message.reply_text(
+            f"❓ Did you mean `{candidate_file.name}`?\n\n"
+            f"To download this file, please confirm by sending:\n"
+            f"`/get {candidate_file.name}`",
+            parse_mode="Markdown",
+        )
+        return
+
+    if not exact_file or not exact_file.is_file():
         available: list[str] = []
-        search_dirs = [
-            Path.home() / "OneDrive" / "Desktop",
-            WORKSPACE_DIR.resolve(),
-            Path.home() / "Downloads",
-        ]
-        for d in search_dirs:
-            if not d.exists():
-                continue
+        allowed_dirs = _get_allowed_system_directories()
+        for d in allowed_dirs:
             try:
                 for f in sorted(d.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
-                    if f.is_file() and not _is_ignorable_file(f):
+                    if f.is_file() and not _is_forbidden_system_file(f):
                         if f.suffix.lower() in (".pdf", ".docx", ".txt", ".html", ".py", ".md", ".json", ".csv"):
                             available.append(f"`{f.name}`")
                             if len(available) >= 5:
@@ -384,12 +442,14 @@ async def cmd_get(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             if len(available) >= 5:
                 break
 
-        msg = f"❌ Could not find any file matching `{query}` on Desktop, Workspace, or Downloads."
+        msg = f"❌ Could not find any exact file matching `{query}`."
         if available:
             msg += "\n\n📂 *Available files you can download:*\n" + "\n".join(f"• `/get {fn}`" for fn in available)
         msg += "\n\n💡 Tip: Use `/files` to see all workspace files."
         await update.message.reply_text(msg, parse_mode="Markdown")
         return
+
+    target_file = exact_file
 
     # Check file size for Telegram 50 MB limit
     size_mb = target_file.stat().st_size / (1024 * 1024)
@@ -409,7 +469,6 @@ async def cmd_get(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             write_timeout=120.0,
         )
     except Exception as exc:
-        # If Telegram servers deliver the file but delay the final HTTP response acknowledgment
         if "timed out" in str(exc).lower():
             logger.info("File upload dispatched successfully (HTTP confirmation delayed).")
         else:
@@ -468,13 +527,151 @@ async def cmd_stop(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 # ============================================================================
 
 def _telegram_approval_handler(tool_name: str, args: dict[str, Any], risk_level: str, reason: str) -> bool:
-    """Authorization policy for Telegram requests.
+    """Real approval flow for Telegram:
 
-    Since messages from Telegram have already passed _is_user_authorized,
-    actions are authorized on behalf of the owner, while logging to console.
+    Sends an interactive message with tool name, risk level, full arguments,
+    and inline Approve / Deny buttons, then waits synchronously for the tap.
+    Default timeout is 120s (configurable via TELEGRAM_APPROVAL_TIMEOUT), which counts as DENY.
     """
-    logger.info("Telegram User Authorized Action: %s (%s) - %s", tool_name, risk_level, reason)
-    return True
+    ctx = _current_telegram_context
+    bot = ctx.get("bot")
+    loop = ctx.get("loop")
+    chat_id = ctx.get("chat_id")
+    user_id = ctx.get("user_id")
+
+    if not bot or not loop or not chat_id:
+        logger.warning("Telegram approval requested without active bot context. Rejecting action.")
+        return False
+
+    req_id = uuid.uuid4().hex[:8]
+    fut: Future[bool] = Future()
+    _pending_approvals[req_id] = {
+        "future": fut,
+        "chat_id": chat_id,
+        "user_id": user_id,
+        "tool_name": tool_name,
+    }
+
+    try:
+        args_str = json.dumps(args, indent=2, ensure_ascii=False)
+    except Exception:
+        args_str = str(args)
+
+    if len(args_str) > 1500:
+        args_str = args_str[:1500] + "\n... [truncated]"
+
+    message_text = (
+        f"🛡️ *Human Approval Required ({risk_level} RISK)*\n\n"
+        f"• *Tool:* `{tool_name}`\n"
+        f"• *Reason:* {reason}\n"
+        f"• *Full Arguments:*\n```json\n{args_str}\n```\n"
+        f"⏱️ *Expires in {TELEGRAM_APPROVAL_TIMEOUT}s* (timeout = Deny)"
+    )
+
+    keyboard = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✅ Approve", callback_data=f"appr:{req_id}"),
+            InlineKeyboardButton("❌ Deny", callback_data=f"deny:{req_id}"),
+        ]
+    ])
+
+    sent_msg_holder: list[Any] = []
+
+    async def _send_approval():
+        try:
+            msg = await bot.send_message(
+                chat_id=chat_id,
+                text=message_text,
+                reply_markup=keyboard,
+                parse_mode="Markdown",
+            )
+            sent_msg_holder.append(msg)
+        except Exception as e:
+            logger.error("Failed to send approval message via Telegram: %s", e)
+
+    asyncio.run_coroutine_threadsafe(_send_approval(), loop)
+
+    try:
+        approved = fut.result(timeout=TELEGRAM_APPROVAL_TIMEOUT)
+        logger.info("Telegram approval result for %s (req %s): %s", tool_name, req_id, approved)
+        return bool(approved)
+    except (FuturesTimeoutError, TimeoutError):
+        logger.warning("Telegram approval timed out after %ds for %s. Defaulting to DENY.", TELEGRAM_APPROVAL_TIMEOUT, tool_name)
+
+        async def _notify_timeout():
+            if sent_msg_holder:
+                try:
+                    await sent_msg_holder[0].edit_text(
+                        f"⏱️ *APPROVAL TIMED OUT ({TELEGRAM_APPROVAL_TIMEOUT}s)*\n\n"
+                        f"Action `{tool_name}` was automatically *DENIED* for safety.",
+                        parse_mode="Markdown",
+                        reply_markup=None,
+                    )
+                except Exception:
+                    pass
+
+        try:
+            if loop.is_running():
+                asyncio.run_coroutine_threadsafe(_notify_timeout(), loop)
+        except Exception:
+            pass
+        return False
+    finally:
+        _pending_approvals.pop(req_id, None)
+
+
+async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle interactive button taps for approvals/denials."""
+    query = update.callback_query
+    if not query or not query.data:
+        return
+
+    data = query.data
+    if not (data.startswith("appr:") or data.startswith("deny:")):
+        return
+
+    # Verify if clicking user is authorized
+    if not _is_user_authorized(update):
+        await query.answer("⛔ Access Denied: You are not authorized to approve actions.", show_alert=True)
+        return
+
+    action, req_id = data.split(":", 1)
+    entry = _pending_approvals.get(req_id)
+
+    if not entry:
+        await query.answer("⚠️ This approval request has expired or was already resolved.", show_alert=True)
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+        return
+
+    # Verify authorized user ID if recorded
+    expected_user_id = entry.get("user_id")
+    if expected_user_id and query.from_user.id != expected_user_id:
+        allowed = _get_allowed_user_list()
+        if str(query.from_user.id) not in allowed:
+            await query.answer("⛔ Only the authorized requester can approve this.", show_alert=True)
+            return
+
+    fut = entry["future"]
+    is_approved = (action == "appr")
+    if not fut.done():
+        fut.set_result(is_approved)
+
+    tool_name = entry.get("tool_name", "Tool")
+    status_icon = "✅ Approved" if is_approved else "❌ Denied"
+
+    await query.answer(f"Action {status_icon}")
+    try:
+        user_display = query.from_user.username or str(query.from_user.id)
+        await query.edit_message_text(
+            text=f"{query.message.text}\n\n*Decision:* {status_icon} by @{user_display}",
+            parse_mode="Markdown",
+            reply_markup=None,
+        )
+    except Exception:
+        pass
 
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -496,16 +693,23 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     chat_id = update.effective_chat.id
     session_id = _get_chat_session(chat_id)
+    loop = asyncio.get_running_loop()
 
     # Show typing indicator
     await update.message.chat.send_action(ChatAction.TYPING)
 
     # Register Telegram approval handler for guardrail safety
+    _current_telegram_context.clear()
+    _current_telegram_context.update({
+        "bot": context.bot,
+        "loop": loop,
+        "chat_id": chat_id,
+        "user_id": update.effective_user.id if update.effective_user else None,
+    })
     set_approval_handler(_telegram_approval_handler)
 
     try:
         # Run blocking agent loop in async thread pool to keep bot responsive
-        loop = asyncio.get_running_loop()
         agent_reply = await loop.run_in_executor(
             None,
             lambda: run_agent(goal=user_text, session_id=session_id),
@@ -532,6 +736,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text(f"⚠️ Error running agent: {exc}")
     finally:
         # Reset guardrail handler to default terminal input
+        _current_telegram_context.clear()
         set_approval_handler(None)
 
 
@@ -627,6 +832,13 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
         # 3. Execute agent loop with transcribed text
         await update.message.chat.send_action(ChatAction.TYPING)
+        _current_telegram_context.clear()
+        _current_telegram_context.update({
+            "bot": context.bot,
+            "loop": loop,
+            "chat_id": chat_id,
+            "user_id": update.effective_user.id if update.effective_user else None,
+        })
         set_approval_handler(_telegram_approval_handler)
 
         agent_reply = await loop.run_in_executor(
@@ -658,6 +870,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         logger.exception("Error processing voice message")
         await update.message.reply_text(f"⚠️ Error processing voice message: {exc}")
     finally:
+        _current_telegram_context.clear()
         set_approval_handler(None)
         if tmp_voice_file and tmp_voice_file.exists():
             tmp_voice_file.unlink(missing_ok=True)
@@ -675,6 +888,21 @@ def build_telegram_app() -> Application:
             "Please create a bot with @BotFather on Telegram and set TELEGRAM_BOT_TOKEN in .env"
         )
 
+    allowed = _get_allowed_user_list()
+    if not allowed:
+        raise ValueError(
+            "TELEGRAM_ALLOWED_USERS is empty or not configured.\n"
+            "The bot refuses to start without an allowlist of authorized users.\n"
+            "Please configure TELEGRAM_ALLOWED_USERS in your .env with your numeric Telegram user ID."
+        )
+
+    numeric_ids = [u for u in allowed if u.isdigit()]
+    if not numeric_ids:
+        logger.warning(
+            "TELEGRAM_ALLOWED_USERS contains only usernames (%s). Usernames can be changed on Telegram; prefer using immutable numeric user IDs for security.",
+            allowed,
+        )
+
     t_request = HTTPXRequest(
         connect_timeout=60.0,
         read_timeout=120.0,
@@ -682,6 +910,9 @@ def build_telegram_app() -> Application:
         pool_timeout=60.0,
     )
     app = ApplicationBuilder().token(TELEGRAM_BOT_TOKEN).request(t_request).build()
+
+    # Register callback query handler for inline button approvals
+    app.add_handler(CallbackQueryHandler(handle_callback_query))
 
     # Register command handlers
     app.add_handler(CommandHandler("start", cmd_start))
