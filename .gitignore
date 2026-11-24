@@ -13,6 +13,10 @@ __pycache__/
 # Test caches
 .pytest_cache/
 
+# Generated task reports
+workspace/reports/report_*.md
+workspace/reports/latest_report.md
+
 # Logs
 logs/*.log
 
