@@ -4,6 +4,7 @@ Provides automatic environment awareness (OS, shell, paths, user identity)
 and persistent primary memory / behavioral rules loaded from RULES.md.
 """
 
+import json
 import os
 from pathlib import Path
 import platform
@@ -12,8 +13,9 @@ from typing import Any
 from agent.config import BASE_DIR, CLOUD_SYNC_DIR, WORKSPACE_DIR
 
 RULES_FILE_PATH: Path = BASE_DIR / "RULES.md"
+RULES_EXAMPLE_PATH: Path = BASE_DIR / "RULES.example.md"
 
-DEFAULT_RULES_CONTENT: str = """# Primary Agent Rules & User Profile
+DEFAULT_RULES_CONTENT: str = """# Primary Agent Rules & Operational Directives
 
 ## User Profile
 - User Name: {username}
@@ -53,6 +55,10 @@ def get_system_info() -> dict[str, str]:
 def load_primary_rules() -> str:
     """Read persistent rules and user profile from RULES.md, creating default if absent."""
     if not RULES_FILE_PATH.exists():
+        if RULES_EXAMPLE_PATH.exists():
+            content = RULES_EXAMPLE_PATH.read_text(encoding="utf-8")
+            RULES_FILE_PATH.write_text(content, encoding="utf-8")
+            return content
         username = os.getenv("USERNAME") or os.getenv("USER") or "User"
         content = DEFAULT_RULES_CONTENT.format(username=username)
         RULES_FILE_PATH.write_text(content, encoding="utf-8")
@@ -64,10 +70,56 @@ def load_primary_rules() -> str:
         return DEFAULT_RULES_CONTENT.format(username="User")
 
 
+def load_user_profile() -> dict[str, Any]:
+    """Load user profile from workspace/profile.json (fallback to profile.example.json)."""
+    profile_path = WORKSPACE_DIR / "profile.json"
+    if not profile_path.exists():
+        profile_path = WORKSPACE_DIR / "profile.example.json"
+
+    if not profile_path.exists():
+        return {}
+
+    try:
+        data = json.loads(profile_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 def build_system_prompt() -> str:
     """Dynamically assemble the comprehensive agent system prompt with environment & memory."""
     sys_info = get_system_info()
     rules = load_primary_rules()
+    profile = load_user_profile()
+
+    profile_lines: list[str] = []
+    if profile:
+        name = profile.get("full_name") or profile.get("name")
+        if name:
+            profile_lines.append(f"- User Name: {name}")
+        email = profile.get("email")
+        if email:
+            profile_lines.append(f"- Primary Email: {email}")
+        location = profile.get("location") or profile.get("city")
+        if location:
+            profile_lines.append(f"- Location: {location}")
+        roles = profile.get("target_roles")
+        if roles:
+            roles_str = ", ".join(roles) if isinstance(roles, list) else str(roles)
+            profile_lines.append(f"- Target Roles: {roles_str}")
+        links: list[str] = []
+        if profile.get("portfolio"):
+            links.append(f"Portfolio: {profile['portfolio']}")
+        if profile.get("github"):
+            links.append(f"GitHub: {profile['github']}")
+        if profile.get("linkedin"):
+            links.append(f"LinkedIn: {profile['linkedin']}")
+        if links:
+            profile_lines.append(f"- Key Links: {' | '.join(links)}")
+
+    profile_section = ""
+    if profile_lines:
+        profile_section = "\n### Active User Profile (from profile.json)\n" + "\n".join(profile_lines) + "\n"
 
     prompt = f"""You are an autonomous personal AI agent running locally on the user's computer.
 
@@ -78,7 +130,7 @@ def build_system_prompt() -> str:
 - Python Runtime: Python {sys_info['python']}
 - Workspace Directory: {sys_info['workspace']}
 - Cloud Backup: {sys_info['cloud_sync']}
-
+{profile_section}
 ### Platform & Online Capabilities
 - You are running NATIVELY on Windows. NEVER ask the user what OS they are using.
 - To open or launch ANY local application (Antigravity, Chrome, Brave, Discord, VS Code, Notepad), call the `launch_app` tool. NOTE: For Chrome, NEVER launch without specifying an email/profile; always ask the user which email to use if not specified.

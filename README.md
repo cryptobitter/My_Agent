@@ -168,7 +168,7 @@ pip install -r requirements.txt
 playwright install chromium
 ```
 
-### 3. Configure Environment Variables
+### 3. Configure Environment Variables & Profile
 Create a `.env` file in the root directory:
 ```dotenv
 # LLM & Voice API
@@ -182,10 +182,16 @@ VOICE_SPEED=+0%
 
 # Telegram Bot (Optional)
 TELEGRAM_BOT_TOKEN=your_telegram_bot_token_here
-TELEGRAM_ALLOWED_USERS=your_telegram_user_id
+TELEGRAM_ALLOWED_USERS=123456789  # Required numeric user ID
 
 # Cloud Backup (Optional)
 GOOGLE_DRIVE_PATH=G:\My Drive\Agent_Backup
+```
+
+Set up your local personal profile (gitignored):
+```powershell
+# Copy the example profile and edit with your details
+Copy-Item workspace/profile.example.json workspace/profile.json
 ```
 
 ### 4. Running the Agent

@@ -7,6 +7,7 @@ from agent.context import (
     build_system_prompt,
     get_system_info,
     load_primary_rules,
+    load_user_profile,
 )
 from agent.guardrails import assess_tool_risk, needs_approval, RISK_SAFE
 
@@ -56,3 +57,17 @@ def test_safe_app_launch_guardrail():
     assert needs_approval("run_shell", {"command": "start notepad"}) is False
     assert needs_approval("run_shell", {"command": "start antigravity"}) is False
     assert needs_approval("run_shell", {"command": 'start "" "%LOCALAPPDATA%\\Programs\\antigravity\\Antigravity.exe"'}) is False
+
+
+def test_load_user_profile_loads_fields():
+    """Verify load_user_profile loads profile data and build_system_prompt injects non-sensitive fields."""
+    profile = load_user_profile()
+    assert isinstance(profile, dict)
+    assert "target_roles" in profile or "email" in profile
+
+    prompt = build_system_prompt()
+    # Personal phone or CGPA should NOT be hardcoded in RULES.md or injected blindly
+    rules_text = load_primary_rules()
+    assert "8604672115" not in rules_text
+    assert "CGPA" not in rules_text
+    assert "Active User Profile" in prompt or "Target Roles" in prompt

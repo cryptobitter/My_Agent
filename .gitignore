@@ -4,6 +4,12 @@
 # Virtual environment
 .venv/
 
+# User personal data and documents
+workspace/profile.json
+workspace/resume.*
+workspace/*.pdf
+workspace/.browser_profile/
+
 # Python bytecode and caches
 __pycache__/
 *.pyc
@@ -13,18 +19,23 @@ __pycache__/
 # Test caches
 .pytest_cache/
 
-# Generated task reports
+# Generated task reports and workspace outputs
+workspace/reports/
+workspace/reports/*.md
 workspace/reports/report_*.md
 workspace/reports/latest_report.md
 
 # Logs
 logs/*.log
+logs/*.jsonl
 
 # Database files
 *.db
+memory.db
 *.sqlite
 *.sqlite3
 
 # Keep directory markers
 !workspace/.gitkeep
+!workspace/profile.example.json
 !logs/.gitkeep

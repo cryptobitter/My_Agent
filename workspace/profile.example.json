@@ -1,0 +1,37 @@
+{
+  "full_name": "Alex Developer",
+  "first_name": "Alex",
+  "last_name": "Developer",
+  "email": "alex.dev@example.com",
+  "phone": "+1 555-0199",
+  "location": "San Francisco, CA, USA",
+  "city": "San Francisco",
+  "state": "California",
+  "country": "United States",
+  "college": "Example State University",
+  "university": "Example University System",
+  "degree": "B.S.",
+  "major": "Computer Science",
+  "graduation_year": "2028",
+  "cgpa": "3.8",
+  "linkedin": "https://www.linkedin.com/in/alex-developer-demo",
+  "github": "https://github.com/example-dev",
+  "portfolio": "https://alex-dev-demo.example.com",
+  "target_roles": [
+    "AI Engineer Intern",
+    "Backend Developer Intern",
+    "AI/ML Intern",
+    "Python Developer Intern"
+  ],
+  "skills": [
+    "Python",
+    "FastAPI",
+    "Autonomous AI Agents",
+    "LLM APIs",
+    "Machine Learning",
+    "SQLite",
+    "Git",
+    "PowerShell"
+  ],
+  "work_mode": "Remote / Hybrid"
+}
