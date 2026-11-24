@@ -9,16 +9,89 @@ This module implements safety policies and human-in-the-loop (HITL) authorizatio
    message to the LLM so it can gracefully apologize or adapt its plan.
 """
 
+import re
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from agent.config import AUTO_APPROVE, WORKSPACE_DIR
 
-
 # Define risk tiers for tools
 RISK_SAFE = "SAFE"      # Read-only operations (get_time, read_file, list_dir)
-RISK_MEDIUM = "MEDIUM"  # Creating new files in workspace
-RISK_HIGH = "HIGH"      # Overwriting existing files, deleting, or executing shell
+RISK_MEDIUM = "MEDIUM"  # Creating new files in workspace or safe form fills
+RISK_HIGH = "HIGH"      # Overwriting existing files, deleting, executing shell, or submitting forms
+
+# Chaining, redirection, subshell, and interpolation characters
+_CHAINING_OR_REDIRECT_CHARS = set("&|;><`$\n\r")
+
+# Exact allowlisted application names for safe 'start <app>' commands
+_SAFE_APP_NAMES = {
+    "chrome",
+    "msedge",
+    "brave",
+    "notepad",
+    "calc",
+    "calculator",
+    "explorer",
+    "antigravity",
+}
+
+
+def _is_safe_shell_command(cmd: str) -> bool:
+    """Determine whether a shell command is strictly in the safe allowlist without chaining."""
+    cmd_clean = cmd.strip()
+    if not cmd_clean:
+        return False
+
+    # 1. Reject ANY command containing chaining, redirection, or subshell characters
+    if any(ch in cmd_clean for ch in _CHAINING_OR_REDIRECT_CHARS):
+        return False
+
+    # 2. Tokenize command safely using shlex
+    try:
+        tokens = shlex.split(cmd_clean, posix=False)
+    except Exception:
+        return False
+
+    if not tokens:
+        return False
+
+    clean_tokens = [t.strip('"').strip("'") for t in tokens if t]
+    if not clean_tokens:
+        return False
+
+    first = clean_tokens[0].lower()
+
+    # 3. Exact allowlist checks
+
+    # 'python --version' or 'python3 --version'
+    if first in ("python", "python3") and clean_tokens[1:] == ["--version"]:
+        return True
+
+    # 'where <binary>' (strictly 1 argument, alphanumeric)
+    if first == "where" and len(clean_tokens) == 2:
+        target = clean_tokens[1]
+        if re.match(r"^[a-zA-Z0-9_\.-]+$", target):
+            return True
+
+    # 'echo <words>' (chaining/redirection was already rejected above)
+    if first == "echo":
+        return True
+
+    # 'start <app>' where app is in _SAFE_APP_NAMES
+    # Note: start-process is explicitly REMOVED from safe list
+    if first == "start":
+        # Case 1: 'start chrome', 'start notepad'
+        if len(clean_tokens) == 2 and clean_tokens[1].lower() in _SAFE_APP_NAMES:
+            return True
+        # Case 2: 'start "" "path/to/antigravity.exe"'
+        if len(clean_tokens) >= 2:
+            last_token = clean_tokens[-1].lower()
+            if "antigravity" in last_token and last_token.endswith((".exe", "antigravity")) and ("programs" in last_token or "localappdata" in last_token):
+                return True
+
+    return False
+
 
 # Pluggable approval handler (e.g. for Telegram bot or automated tests)
 _approval_handler: Callable[[str, dict[str, Any], str, str], bool] | None = None
@@ -50,31 +123,18 @@ def assess_tool_risk(tool_name: str, args: dict[str, Any]) -> tuple[str, str]:
 
     if tool_name == "write_file":
         rel_path = args.get("path", "")
-        clean_path = rel_path.lstrip("\\/") if rel_path else "."
-        target_path = (WORKSPACE_DIR / clean_path).resolve()
-
-        if target_path.exists():
-            return RISK_HIGH, f"Overwrites existing file '{rel_path}'."
-        return RISK_MEDIUM, f"Creates new file '{rel_path}' in workspace."
+        try:
+            from agent.tools.file_tools import _resolve_safe_path
+            target_path = _resolve_safe_path(rel_path)
+            if target_path.exists():
+                return RISK_HIGH, f"Overwrites existing file '{rel_path}'."
+            return RISK_MEDIUM, f"Creates new file '{rel_path}'."
+        except Exception as exc:
+            return RISK_HIGH, f"Restricted or invalid write path '{rel_path}': {exc}"
 
     if tool_name == "run_shell":
         cmd = args.get("command", "").strip()
-        cmd_lower = cmd.lower()
-        safe_prefixes = (
-            "start chrome",
-            "start msedge",
-            "start brave",
-            "start notepad",
-            "start calc",
-            "start explorer",
-            "start antigravity",
-            "start \"\" \"%localappdata%\\programs\\antigravity",
-            "start-process",
-            "python --version",
-            "where ",
-            "echo ",
-        )
-        if any(cmd_lower.startswith(p) for p in safe_prefixes) or "antigravity.exe" in cmd_lower:
+        if _is_safe_shell_command(cmd):
             return RISK_SAFE, f"Safe desktop application launch or query: '{cmd}'."
 
         return RISK_HIGH, f"Executes terminal command: '{cmd}' in workspace."
@@ -90,7 +150,7 @@ def needs_approval(tool_name: str, args: dict[str, Any]) -> bool:
     - If AUTO_APPROVE is enabled, all actions are authorized automatically.
     - If a tool is not registered, do not prompt (run_tool handles unknown tools safely).
     - SAFE tools (read-only, safe app launch) run automatically without interrupting the user.
-    - MEDIUM & HIGH risk tools (e.g., file writes/overwrites) require confirmation.
+    - MEDIUM & HIGH risk tools (e.g., file writes/overwrites, shell) require confirmation.
     """
     if AUTO_APPROVE:
         return False
@@ -121,23 +181,23 @@ def request_human_approval(tool_name: str, args: dict[str, Any]) -> bool:
     print("=" * 64)
     print(f" Tool:   {tool_name}")
     print(f" Reason: {reason}")
-
-    # Display preview of arguments if writing content
-    if tool_name == "write_file":
-        path = args.get("path", "")
-        content = args.get("content", "")
-        preview_lines = content.strip().splitlines()[:4]
-        preview_text = "\n".join(f"   | {line}" for line in preview_lines)
-        if len(content.strip().splitlines()) > 4:
-            preview_text += "\n   | ... (truncated)"
-        print(f" Target: workspace/{path}")
-        print(" Preview:")
-        print(preview_text)
-
-    if tool_name == "run_shell":
-        cmd = args.get("command", "")
-        print(f" Command: {cmd}")
-        print(" Working Directory: workspace/")
+    print(" Arguments:")
+    for k, v in args.items():
+        if isinstance(v, str):
+            if len(v) > 200:
+                val_preview = v[:200] + "... [truncated]"
+            else:
+                val_preview = v
+            print(f"   • {k}: {val_preview}")
+        elif isinstance(v, dict):
+            print(f"   • {k}:")
+            for sub_k, sub_v in v.items():
+                s_str = str(sub_v)
+                if len(s_str) > 100:
+                    s_str = s_str[:100] + "... [truncated]"
+                print(f"       - {sub_k}: {s_str}")
+        else:
+            print(f"   • {k}: {v}")
 
     print("-" * 64)
 

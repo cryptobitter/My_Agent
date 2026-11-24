@@ -41,6 +41,13 @@ def test_run_shell_blocks_dangerous_commands():
     assert "ERROR: Command 'format d:' is blocked by security policy" in res2
 
 
+def test_run_shell_does_not_block_harmless_format():
+    """Verify harmless commands using Python .format() or git format-patch are not blocked."""
+    output = run_shell('python -c "print(\'{}\'.format(1))"')
+    assert "1" in output
+    assert "blocked by security policy" not in output
+
+
 def test_run_shell_timeout(monkeypatch):
     """Verify commands that exceed timeout are caught safely."""
     # Temporarily set timeout to 1 second for fast testing

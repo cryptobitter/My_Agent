@@ -1,17 +1,17 @@
-"""Shell command execution tool with workspace containment (Phase 4).
+"""Shell command execution tool with workspace default directory (Phase 4).
 
 Allows the agent to execute terminal commands (such as 'python script.py',
 running unit tests, or checking directory state).
 
-Safety Features:
-1. Workspace working directory: All commands are executed with cwd set strictly
-   to `workspace/`.
-2. Execution Timeout: Commands automatically terminate after 30 seconds to prevent
-   infinite loops or blocked input prompts.
-3. System Protection: Explicitly blocks destructive system commands (e.g. format, shutdown).
-4. Output capture: Captures stdout, stderr, and exit codes without crashing.
+SECURITY NOTICE:
+Setting `cwd=workspace/` is a working directory default, NOT a security sandbox.
+Commands executed here run with the user's full operating system permissions.
+Primary security control is Human-in-the-Loop guardrail approval before execution.
+The secondary denylist below catches catastrophic accidental system commands
+using word-boundary regexes rather than brittle substring matching.
 """
 
+import re
 import subprocess
 from agent.config import WORKSPACE_DIR
 
@@ -21,15 +21,15 @@ DEFAULT_TIMEOUT_SECONDS: int = 30
 # Maximum characters returned to prevent LLM context blowup and rate limit (TPM) errors
 MAX_OUTPUT_CHARS: int = 3000
 
-# High-risk system command patterns that are blocked outright
-BLOCKED_COMMANDS: tuple[str, ...] = (
-    "format",
-    "shutdown",
-    "diskpart",
-    "reg delete",
-    "del /f /s /q c:",
-    "rmdir /s /q c:",
-    ":(){ :|:& };:",  # Fork bomb
+# High-risk system command patterns that are blocked outright (secondary safety layer)
+BLOCKED_PATTERNS: tuple[re.Pattern, ...] = (
+    re.compile(r"\bformat\s+[a-zA-Z]:", re.IGNORECASE),  # format drive, e.g. format C:
+    re.compile(r"\bshutdown\b", re.IGNORECASE),          # shutdown command
+    re.compile(r"\bdiskpart\b", re.IGNORECASE),          # diskpart tool
+    re.compile(r"\breg\s+delete\b", re.IGNORECASE),      # registry deletion
+    re.compile(r"\bdel\s+.*[/\\][sqf].*c:", re.IGNORECASE),  # recursive delete c:
+    re.compile(r"\brmdir\s+.*[/\\][sq].*c:", re.IGNORECASE), # recursive rmdir c:
+    re.compile(r":\(\)\s*\{\s*:\|:&\s*\};:"),           # fork bomb
 )
 
 
@@ -46,10 +46,9 @@ def run_shell(command: str) -> str:
     if not clean_cmd:
         return "ERROR: Empty command provided."
 
-    # Check for blatantly destructive system commands
-    lowered = clean_cmd.lower()
-    for blocked in BLOCKED_COMMANDS:
-        if blocked in lowered:
+    # Check for blatantly destructive system commands via word-boundary patterns
+    for pattern in BLOCKED_PATTERNS:
+        if pattern.search(clean_cmd):
             return f"ERROR: Command '{clean_cmd}' is blocked by security policy."
 
     try:

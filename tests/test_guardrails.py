@@ -110,6 +110,48 @@ def test_agent_loop_when_human_approves(monkeypatch):
     assert (WORKSPACE_DIR / "approved.txt").exists()
 
 
+def test_shell_command_chaining_and_redirection_classified_high():
+    """Verify commands with chaining or redirection are strictly HIGH risk."""
+    dangerous_chaining = [
+        "echo hi & del x",
+        "echo hi && del x",
+        "where x | del y",
+        "del x & echo antigravity.exe",
+        "start-process notepad",
+        "echo hi; del x",
+        "dir > output.txt",
+        "type < input.txt",
+        "echo `del x`",
+        "echo $(del x)",
+        "echo hi\ndel x",
+    ]
+    for cmd in dangerous_chaining:
+        risk, _ = assess_tool_risk("run_shell", {"command": cmd})
+        assert risk == RISK_HIGH, f"Expected HIGH risk for chained command: {cmd}"
+        assert needs_approval("run_shell", {"command": cmd}) is True
+
+
+def test_write_file_to_desktop_risk_when_file_exists(tmp_path, monkeypatch):
+    """Verify write_file to desktop/ computes HIGH risk when file already exists on Desktop."""
+    fake_desktop = tmp_path / "Desktop"
+    fake_desktop.mkdir(parents=True, exist_ok=True)
+    existing_desktop_file = fake_desktop / "test_doc.txt"
+    existing_desktop_file.write_text("existing", encoding="utf-8")
+
+    # Mock Path.home() so Desktop points to fake_desktop
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    # Overwriting existing desktop file must be HIGH risk
+    risk, reason = assess_tool_risk("write_file", {"path": "desktop/test_doc.txt", "content": "updated"})
+    assert risk == RISK_HIGH
+    assert "Overwrites existing file" in reason
+
+    # Creating a new non-existent desktop file is MEDIUM risk
+    risk_new, reason_new = assess_tool_risk("write_file", {"path": "desktop/brand_new.txt", "content": "hello"})
+    assert risk_new == RISK_MEDIUM
+    assert "Creates new file" in reason_new
+
+
 def test_agent_loop_when_human_denies(monkeypatch):
     """Integration: When user denies approval, tool does NOT execute and LLM recovers."""
     call_count = 0
