@@ -103,7 +103,7 @@ def test_agent_loop_when_human_approves(monkeypatch):
 
     monkeypatch.setattr(agent.loop, "call_llm", fake_llm)
     # Simulate user approving action
-    monkeypatch.setattr(agent.loop, "request_human_approval", lambda tool_name, args: True)
+    monkeypatch.setattr(agent.loop, "request_human_approval", lambda tool_name, args, **kw: True)
 
     result = run_agent("Create approved.txt")
     assert "successfully created" in result
@@ -183,7 +183,7 @@ def test_agent_loop_when_human_denies(monkeypatch):
 
     monkeypatch.setattr(agent.loop, "call_llm", fake_llm)
     # Simulate user rejecting action
-    monkeypatch.setattr(agent.loop, "request_human_approval", lambda tool_name, args: False)
+    monkeypatch.setattr(agent.loop, "request_human_approval", lambda tool_name, args, **kw: False)
 
     result = run_agent("Create denied.txt")
     assert "No changes were made" in result

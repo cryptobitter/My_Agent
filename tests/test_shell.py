@@ -101,7 +101,7 @@ def test_agent_loop_runs_shell(monkeypatch):
 
     monkeypatch.setattr(agent.loop, "call_llm", fake_llm)
     # Auto-approve in test
-    monkeypatch.setattr(agent.loop, "request_human_approval", lambda tool_name, args: True)
+    monkeypatch.setattr(agent.loop, "request_human_approval", lambda tool_name, args, **kw: True)
 
     result = run_agent("Test shell command")
     assert "The script executed and returned 'Agent Online'" in result
