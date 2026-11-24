@@ -33,6 +33,20 @@ from agent.tools.web_search import (
     fetch_page,
     web_search,
 )
+from agent.jobs import (
+    FETCH_GREENHOUSE_JOBS_SCHEMA,
+    FETCH_LEVER_JOBS_SCHEMA,
+    LIST_JOBS_SCHEMA,
+    SAVE_JOB_SCHEMA,
+    SCORE_JOB_SCHEMA,
+    UPDATE_JOB_STATUS_SCHEMA,
+    fetch_greenhouse_jobs,
+    fetch_lever_jobs,
+    list_jobs,
+    save_job,
+    score_job,
+    update_job_status,
+)
 
 # Central registry of all tools available to the agent.
 # Maps tool name to its executable function and neutral schema dict.
@@ -88,6 +102,30 @@ REGISTRY: dict[str, dict[str, Any]] = {
     "browse_and_fill": {
         "function": browse_and_fill,
         "schema": BROWSE_AND_FILL_SCHEMA,
+    },
+    "save_job": {
+        "function": save_job,
+        "schema": SAVE_JOB_SCHEMA,
+    },
+    "list_jobs": {
+        "function": list_jobs,
+        "schema": LIST_JOBS_SCHEMA,
+    },
+    "update_job_status": {
+        "function": update_job_status,
+        "schema": UPDATE_JOB_STATUS_SCHEMA,
+    },
+    "fetch_greenhouse_jobs": {
+        "function": fetch_greenhouse_jobs,
+        "schema": FETCH_GREENHOUSE_JOBS_SCHEMA,
+    },
+    "fetch_lever_jobs": {
+        "function": fetch_lever_jobs,
+        "schema": FETCH_LEVER_JOBS_SCHEMA,
+    },
+    "score_job": {
+        "function": score_job,
+        "schema": SCORE_JOB_SCHEMA,
     },
 }
 
