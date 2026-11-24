@@ -1,151 +1,224 @@
-# my-agent: Personal AI Agent from Scratch
+# 🤖 Autonomous AI Agent (Windows 11)
 
-A lightweight, provider-neutral personal AI agent built in pure Python without external agent frameworks (no LangChain, LangGraph, CrewAI). Designed for learning, transparency, and full control over every step of the agent reasoning loop.
+> An autonomous, multimodal personal AI agent built in pure Python from scratch—without external agent frameworks (no LangChain, LangGraph, or CrewAI). Operates natively on Windows 11 with voice input/output, Telegram mobile control, deep operating system integration, web scouting, and automated form filling.
 
-Currently runs locally on Windows 11 with Google Gemini as the cloud LLM provider, architected to allow offline Ollama models to plug into the same neutral interface in later phases.
+[![Python](https://img.shields.io/badge/Python-3.14%2B-blue.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6.svg?logo=windows&logoColor=white)](https://microsoft.com/windows)
+[![LLM](https://img.shields.io/badge/LLM-Groq%20%7C%20GPT--OSS--120B-F05A28.svg)](https://groq.com/)
+[![Voice](https://img.shields.io/badge/Voice-Groq%20Whisper%20%2B%20Edge%20TTS-00A4EF.svg)](https://github.com/rany2/edge-tts)
+[![Telegram](https://img.shields.io/badge/Telegram-Bot%20Integration-2CA5E0.svg?logo=telegram&logoColor=white)](https://telegram.org/)
+[![Tests](https://img.shields.io/badge/Tests-79%20Passed-brightgreen.svg)](https://pytest.org/)
 
 ---
 
-## Folder Structure
+## 🌟 Highlights & Philosophy
+
+- **Zero Framework Bloat**: No opaque abstractions. Complete transparency over the prompt construction, token usage, tool routing, and reasoning loop.
+- **Multimodal Interaction**: Talk to your agent through your PC microphone, receive spoken neural voice replies, type in the interactive REPL, or send voice messages from your phone via Telegram.
+- **Native Windows 11 Control**: Dynamically scans installed software, launches desktop apps, navigates Chrome accounts bypassing the profile chooser, and inspects active foreground windows and background tasks.
+- **Autonomous Career & Web Scouting**: Searches live job boards, reads full postings, auto-populates web application forms, and uploads your resume PDF using Playwright.
+- **Built-in Safety & Human-in-the-Loop**: 3-tier security classification (Safe, Moderate, Dangerous) ensures high-impact operations require explicit user approval.
+- **Cloud & Local Persistence**: SQLite-backed session memory with automatic context compaction, plus one-command backup of workspaces and databases to Google Drive.
+
+---
+
+## 🏛️ Architecture Overview
+
+```mermaid
+flowchart TD
+    User([User: Terminal / Voice / Telegram]) --> Gateway{Input Gateway}
+    
+    subgraph Input Processing
+        Gateway -->|Text REPL| Memory[SQLite Memory / Session Store]
+        Gateway -->|Microphone Audio| GroqWhisper[Groq Whisper Large-v3-Turbo]
+        Gateway -->|Telegram Message / Voice Note| TelegramBot[Telegram Bot Client]
+        GroqWhisper --> Memory
+        TelegramBot --> Memory
+    end
+
+    Memory --> PromptBuilder[System Context & Rules Engine]
+    PromptBuilder --> LLM[Groq LLM Engine]
+
+    subgraph Autonomous Reasoning Loop
+        LLM --> ToolDecider{Tool Call Requested?}
+        ToolDecider -->|No: Final Response| ResponseHandler
+        ToolDecider -->|Yes| Guardrails[Risk Assessment & HITL Guardrails]
+        Guardrails -->|Safe / Approved| ToolDispatcher[Tool Registry Execution]
+        Guardrails -->|Denied| DenialFeedback[Inject Rejection to Context]
+        DenialFeedback --> LLM
+        ToolDispatcher --> ToolOutput[Tool Result]
+        ToolOutput --> LLM
+    end
+
+    subgraph Output Modalities
+        ResponseHandler --> TerminalDisplay[Console Output]
+        ResponseHandler --> SpeechEngine[Microsoft Neural Edge-TTS]
+        ResponseHandler --> TelegramReply[Telegram Bot Reply]
+        SpeechEngine --> WinMM[Windows winmm.dll Audio Player]
+    end
+```
+
+---
+
+## 🛠️ Tool Suite & Capabilities
+
+| Tool | Function | Description |
+| :--- | :--- | :--- |
+| **`launch_app`** | Universal App Launcher | Scans Start Menu and launches any Windows app (Antigravity, VS Code, Discord, Spotify). Supports targeted Chrome profiles (`--profile-directory`). |
+| **`get_running_apps`** | Process & Window Inspector | Returns active foreground windows with document/tab titles and active background software while filtering OS daemons. |
+| **`web_search`** | Live Web Search | Live DuckDuckGo search without API keys or rate limits. |
+| **`fetch_page`** | Web Scraper & Reader | Fetches full article, documentation, or job posting content cleanly formatted. |
+| **`browse_and_fill`** | Browser Automation | Playwright automation that loads career pages, fills applicant data from `profile.json`, and attaches `resume.pdf`. |
+| **`write_file` / `read_file`** | File Management | Sandboxed file operations within `workspace/` and direct file generation on the Windows Desktop. |
+| **`search_files`** | Code Search | Recursively searches codebases for text patterns, functions, or variables. |
+| **`run_shell`** | PowerShell Runner | Executes system commands and scripts inside `workspace/` with strict timeout controls. |
+| **`get_time`** | Clock & Date | Returns current local date, time, and timezone. |
+
+---
+
+## 🎙️ Dual-Voice Interaction System
+
+1. **Audible Speech-to-Text (STT)**:
+   - Hit **Enter** or type `v` in the REPL.
+   - An audible **1200 Hz chime** alerts you that the microphone is actively recording.
+   - Captured in 16 kHz mono WAV via `sounddevice` and `numpy`, transcribed in milliseconds using **Groq Whisper Large-v3-Turbo**.
+   - An **800 Hz chime** confirms recording completion.
+2. **Natural Text-to-Speech (TTS)**:
+   - High-definition speech synthesized via Microsoft Neural Voices (`en-US-ChristopherNeural` via `edge-tts`).
+   - Automatically sanitizes markdown code blocks, ASCII report banners, and repeated symbols so it never reads out formatting characters.
+   - Plays audio asynchronously via the native Windows Multimedia C API (`winmm.dll`) with zero GUI popups or external dependencies.
+
+---
+
+## 🌐 Smart Multi-Profile Chrome Launcher
+
+Chrome installations with multiple Google profiles display the *"Who's using Chrome?"* picker when started bare. This agent solves that:
+- **Profile Awareness**: Scans Chrome's `Local State` to detect configured Google accounts and directories (`Default`, `Profile 1`, `Profile 4`, etc.).
+- **Interactive Disambiguation**: When asked to *"Open Chrome"*, the agent asks which profile you want to open and lists your accounts.
+- **Direct Launching**: State an email (e.g. `adityarajput.86046@gmail.com`) or an alias (*"personal"*, *"college"*, *"gdg"*), and the agent launches Chrome with `--profile-directory="Profile X"`, jumping straight into your browser window in 0 clicks.
+
+---
+
+## 📱 Telegram Remote Bot (`@aditya_ai_agent_bot`)
+
+Control your computer securely from anywhere via your smartphone:
+- **Voice Notes**: Send voice messages from Telegram; the agent transcribes them, executes on your PC, and replies.
+- **File Retrieval**: Use `/get <filename>` to retrieve any file from your Desktop or workspace directly into your Telegram chat.
+- **Cloud Backup**: Run `/sync` to trigger a remote Google Drive backup.
+- **Whitelist Security**: Enforces strict user ID authorization (`TELEGRAM_ALLOWED_USERS`).
+
+---
+
+## 📁 Project Structure
 
 ```text
 my-agent/
-  agent/
-    __init__.py          # Package initialization
-    config.py            # Environment configuration and safety limits
-    llm.py               # Provider-neutral LLM interface with Gemini adapter
-    loop.py              # Core observe-think-act reasoning cycle
-    guardrails.py        # Placeholder for safety & approval checks (Phase 3)
-    memory.py            # Placeholder for context persistence (Phase 5)
-    tools/
-      __init__.py        # Tool registry and safe execution wrapper
-      get_time.py        # Local time retrieval tool and schema
-      file_tools.py      # Local file operations (read, write, list) with sandbox
-  workspace/
-    .gitkeep             # Agent's sandboxed working folder
-  logs/
-    .gitkeep             # Agent log storage
-  tests/
-    __init__.py          # Test suite package
-    test_loop.py         # Mocked unit tests for agent loop and recovery
-    test_file_tools.py   # Unit and security tests for file tools & sandbox
-  main.py                # Interactive terminal chat CLI
-  requirements.txt       # Pinned project dependencies
-  .env.example           # Example environment template
-  .gitignore             # Git ignore rules for virtualenvs, keys, caches
-  README.md              # Project documentation and setup guide
+├── agent/
+│   ├── config.py             # App configurations, voice settings, and paths
+│   ├── context.py            # Dynamic prompt builder & environment inspector
+│   ├── guardrails.py         # 3-tier risk assessment & human approval handler
+│   ├── llm.py                # Provider-neutral Groq client with function calling
+│   ├── loop.py               # Core observe-think-act reasoning engine
+│   ├── memory.py             # SQLite persistence, thread management & compaction
+│   ├── reporter.py           # Markdown task execution report generator
+│   ├── voice.py              # SoundDevice recording, Groq Whisper STT & Edge-TTS
+│   ├── cloud_sync.py         # Google Drive workspace & database backup engine
+│   └── tools/                # Extensible tool registry
+│       ├── app_launcher.py   # Windows app scanner & Chrome profile manager
+│       ├── browser_tools.py  # Playwright browser automation & form filler
+│       ├── file_tools.py     # Workspace sandboxed file read/write/search
+│       ├── shell.py          # PowerShell command runner
+│       ├── web_search.py     # Live DuckDuckGo search & page fetcher
+│       └── get_time.py       # Time and timezone utility
+├── workspace/                # Sandboxed operational directory for generated files
+│   ├── profile.json          # Applicant details for form autofill
+│   └── resume.pdf            # Primary resume document
+├── tests/                    # 79 automated pytest unit tests
+├── main.py                   # Interactive console REPL with instant mic input
+├── bot.py                    # Standalone Telegram long-polling bot
+├── agent.bat                 # Unified single-click Windows launcher
+├── RULES.md                  # Primary persona rules and behavioral guidelines
+└── requirements.txt          # Pinned dependencies
 ```
 
 ---
 
-## Setup & Running (Windows 11 PowerShell)
+## 🚀 Getting Started
 
 ### 1. Prerequisites
-- Windows 11
-- Python 3.11+ installed and available on PATH
-- A Google Gemini API key from [Google AI Studio](https://aistudio.google.com/)
+- **Windows 11**
+- **Python 3.11+** (Tested on Python 3.14)
+- **Groq API Key**: Get one from [Groq Console](https://console.groq.com/)
+- *(Optional)* **Telegram Bot Token**: Get from [@BotFather](https://t.me/botfather)
 
-### 2. Navigate to Project
+### 2. Installation
 ```powershell
-cd "my-agent"
-```
+# Clone the repository
+git clone https://github.com/cryptobitter/my-agent.git
+cd my-agent
 
-### 3. Create & Activate Virtual Environment
-```powershell
-# Create virtual environment
+# Create and activate virtual environment
 python -m venv .venv
-
-# Enable script execution for this session (if not already enabled)
-Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process
-
-# Activate virtual environment
 .\.venv\Scripts\Activate.ps1
-```
 
-### 4. Install Dependencies
-```powershell
+# Install dependencies
 pip install -r requirements.txt
+
+# Install Playwright browser engines
+playwright install chromium
 ```
 
-### 5. Configure Environment Variables
-Copy the template to `.env` and fill in your Gemini API key:
-```powershell
-Copy-Item .env.example .env
-```
-Open `.env` in your editor and update:
+### 3. Configure Environment Variables
+Create a `.env` file in the root directory:
 ```dotenv
-GEMINI_API_KEY=your_actual_gemini_api_key_here
-GEMINI_MODEL=gemini-2.5-flash
-```
-*(Note: Always verify current model names in Google AI Studio, such as `gemini-2.5-flash` or `gemini-2.0-flash`.)*
+# LLM & Voice API
+GROQ_API_KEY=gsk_your_groq_api_key_here
+GROQ_MODEL=openai/gpt-oss-120b
 
-### 6. Run Tests
-Verify the agent loop logic and file sandboxing with mocked responses:
+# Voice Engine Settings
+VOICE_ENABLED=true
+VOICE_NAME=en-US-ChristopherNeural
+VOICE_SPEED=+0%
+
+# Telegram Bot (Optional)
+TELEGRAM_BOT_TOKEN=your_telegram_bot_token_here
+TELEGRAM_ALLOWED_USERS=your_telegram_user_id
+
+# Cloud Backup (Optional)
+GOOGLE_DRIVE_PATH=G:\My Drive\Agent_Backup
+```
+
+### 4. Running the Agent
+Double-click `agent.bat` or run:
+```powershell
+python main.py
+```
+
+- **Type your task** and press Enter.
+- **Or press Enter (or type `v`)** to speak your task immediately into your microphone.
+- Use `/voice on` or `/voice off` to toggle spoken replies.
+- Use `/report` to view the latest execution breakdown.
+- Use `/sync` to back up files to Google Drive.
+
+---
+
+## 🧪 Testing
+
+The system includes 79 comprehensive unit tests covering the reasoning loop, tool execution, safety guardrails, speech sanitation, and memory compaction:
+
 ```powershell
 pytest -v
 ```
 
-### 7. Start the Agent CLI
-Once your `.env` contains a valid key:
-```powershell
-python main.py
-```
-Try asking:
 ```text
-You: What time is it?
-You: Create a file called notes.txt with a shopping list for apples and milk.
-You: Read the contents of notes.txt.
-You: What files are in the workspace?
+============================= 79 passed in 25.62s =============================
 ```
 
 ---
 
-## Workspace Containment & Guardrails Security Model
-
-1. **Path Traversal Protection**:
-   - All file tools (`read_file`, `write_file`, `list_dir`) strictly check `.is_relative_to(WORKSPACE_DIR)` on the canonical path.
-   - Any attempt to escape the workspace via `../` or absolute system paths is rejected.
-
-2. **Human-in-the-Loop Guardrails (Phase 3)**:
-   - **SAFE** operations (`get_time`, `read_file`, `list_dir`) execute automatically.
-   - **MUTATING** operations (`write_file`, overwriting files) pause the agent and prompt you for approval in the terminal:
-     ```text
-     ================================================================
-      [GUARDRAIL ALERT] Human Approval Required (HIGH RISK)
-     ================================================================
-      Tool:   write_file
-      Reason: Overwrites existing file 'app.py'.
-      Target: workspace/app.py
-      Preview:
-        | def main(): ...
-     ----------------------------------------------------------------
-      Authorize this action? [y/N]:
-     ```
-   - If denied (`n`), a `USER_DENIED` message is sent back into the conversation turn so the LLM knows you declined and can suggest an alternative without crashing.
-
-3. **Smart Rate-Limit Recovery**:
-   - Automatically detects free-tier quota limits (HTTP 429) and pauses gracefully (10s backoff) to allow the quota window to reset without aborting your conversation.
-
-4. **Sandboxed Shell Execution (Phase 4)**:
-   - Tool `run_shell` executes terminal commands strictly inside `workspace/`.
-   - Enforces a 30-second timeout to prevent runaway scripts or stuck input loops.
-   - Automatically blocks destructive system commands (`format`, `shutdown`, etc.).
-   - Always triggers Human-in-the-Loop approval before execution.
-
-5. **Persistent SQLite Memory & Compaction (Phase 5)**:
-   - Stores multi-turn conversations on disk in `memory.db` across CLI restarts.
-   - Session management (`/new`, `/clear`, `/history`, `/sessions`).
-   - Rolling context compactor summarizes older turns to preserve token limits while retaining full context.
-
----
-
-## Project Roadmap / Phases
-
-- [x] **Phase 0: Project Setup** — Folder layout, virtualenv, dependencies, git tracking, neutral templates.
-- [x] **Phase 1: The Bare Agent Loop** — Provider-neutral interface, Gemini adapter, `get_time` tool, step logging, and loop limits.
-- [x] **Phase 2: Local File Tools** — Reading, writing, and workspace containment security.
-- [x] **Phase 3: Guardrails & Human Approval** — Risk assessment, human confirmation for file writes, rejection recovery.
-- [x] **Phase 4: Shell Execution** — Sandboxed command runner with timeouts, safety blocklist, and human approval.
-- [x] **Phase 5: Memory & Persistence** — SQLite database, multi-turn recall, session threads, context compaction.
-- [ ] **Phase 6: Multi-Channel Messaging** — Telegram / Discord interface.
-- [ ] **Phase 7: Offline Ollama Support** — Provider routing without altering the agent loop.
+## 👤 Author
+**Aditya Rajput**  
+- **GitHub**: [@cryptobitter](https://github.com/cryptobitter)  
+- **LinkedIn**: [Aditya Rajput](https://www.linkedin.com/in/aditya-rajput-aa7702438)  
+- **Portfolio**: [portfolio-dun-nine-80.vercel.app](https://portfolio-dun-nine-80.vercel.app/)  
+- **University**: Pranveer Singh Institute of Technology (PSIT), Kanpur (B.Tech CSE, 2028)
