@@ -18,6 +18,7 @@ from agent.config import AUTO_APPROVE, WORKSPACE_DIR
 
 # Define risk tiers for tools
 RISK_SAFE = "SAFE"      # Read-only operations (get_time, read_file, list_dir)
+RISK_LOW = RISK_SAFE    # Alias for use in loop.py taint gate
 RISK_MEDIUM = "MEDIUM"  # Creating new files in workspace or safe form fills
 RISK_HIGH = "HIGH"      # Overwriting existing files, deleting, executing shell, or submitting forms
 
@@ -164,8 +165,17 @@ def needs_approval(tool_name: str, args: dict[str, Any]) -> bool:
     return risk_level in (RISK_MEDIUM, RISK_HIGH)
 
 
-def request_human_approval(tool_name: str, args: dict[str, Any]) -> bool:
+def request_human_approval(
+    tool_name: str,
+    args: dict[str, Any],
+    extra_note: str = "",
+) -> bool:
     """Prompt the user in the terminal or via custom handler to authorize a risky tool call.
+
+    Args:
+        tool_name: Name of the tool being invoked.
+        args: Arguments dict for the tool call.
+        extra_note: Optional contextual note (e.g. taint reason) appended to the prompt.
 
     Returns:
         True if the user grants permission ('y' or 'yes'), False otherwise.
@@ -181,6 +191,8 @@ def request_human_approval(tool_name: str, args: dict[str, Any]) -> bool:
     print("=" * 64)
     print(f" Tool:   {tool_name}")
     print(f" Reason: {reason}")
+    if extra_note:
+        print(f" Note:   {extra_note}")
     print(" Arguments:")
     for k, v in args.items():
         if isinstance(v, str):

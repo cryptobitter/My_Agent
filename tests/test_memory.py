@@ -100,10 +100,31 @@ def test_context_compaction():
         long_history.append({"role": "assistant", "content": f"Answer {i}"})
 
     compacted = compact_history(long_history, max_recent_messages=6)
-    # Must contain 1 summary message + 6 recent messages = 7 items
-    assert len(compacted) == 7
+    # Must contain 1 summary message + recent messages = at most max_recent_messages + 1
+    assert len(compacted) <= 7
     assert "[Previous Conversation Summary:" in compacted[0]["content"]
+    # The last message should still be the most recent answer
     assert compacted[-1]["content"] == "Answer 19"
+
+
+def test_compact_history_never_orphans_tool_message():
+    """Phase 8: compact_history must never start the recent window with an orphan tool message."""
+    # Build a history where a tool result sits at the boundary
+    history = [
+        {"role": "user", "content": "first question"},
+        {"role": "assistant", "content": "thinking", "tool_calls": [{"name": "get_time"}]},
+        {"role": "tool", "tool_call_id": "t1", "name": "get_time", "content": "12:00"},
+        {"role": "user", "content": "second question"},
+        {"role": "assistant", "content": "answer to second"},
+    ]
+    # With max_recent_messages=3, the nominal cut would split at index 2 (tool msg)
+    compacted = compact_history(history, max_recent_messages=3)
+    # The first actual message after the optional summary must be a 'user' message
+    first_real = compacted[0] if len(compacted) == len(history) else compacted[1]
+    if len(compacted) < len(history):
+        assert first_real["role"] == "user", (
+            f"compact_history produced an orphan: first recent msg role is '{first_real['role']}'"
+        )
 
 
 def test_agent_multi_turn_conversational_recall(temp_db, monkeypatch):

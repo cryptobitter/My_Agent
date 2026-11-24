@@ -236,34 +236,55 @@ def compact_history(
     """Rolling Context Compactor.
 
     To prevent blowing through the LLM token budget on long chats:
-    - Retains the most recent `max_recent_messages` turns intact.
+    - Retains the most recent ``max_recent_messages`` turns intact.
     - If the history is longer, generates a concise summary note of older turns
       and prepends it as a context note.
+
+    Correctness guarantee (Phase 6):
+    - The cut-point is always adjusted backward to land on a ``user`` message
+      boundary so that an ``assistant`` tool_call is never separated from its
+      corresponding ``tool`` result.
     """
     if len(history) <= max_recent_messages:
         return history
 
-    older_messages = history[:-max_recent_messages]
-    recent_messages = history[-max_recent_messages:]
+    # Find a safe cut point: walk backward from the nominal split until we
+    # land on a "user" role message so we never orphan a tool_call/result pair.
+    nominal_split = len(history) - max_recent_messages
+    cut = nominal_split
+    while cut > 0 and history[cut].get("role") != "user":
+        cut -= 1
 
-    # Summarize older interactions into a brief memory note
+    # If we can't find a user boundary (all older messages are tool turns), keep all.
+    if cut == 0 and history[0].get("role") != "user":
+        return history
+
+    older_messages = history[:cut]
+    recent_messages = history[cut:]
+
+    # Summarize older interactions: keep more content for recent-older turns.
     summary_snippets: list[str] = []
-    for msg in older_messages:
+    for idx, msg in enumerate(older_messages):
         role = msg.get("role", "")
+        if role == "tool":
+            continue  # tool results are captured via the assistant turn
         content = (msg.get("content") or "").strip()
-        if content:
-            snippet = content[:80] + ("..." if len(content) > 80 else "")
-            summary_snippets.append(f"{role.capitalize()}: {snippet}")
+        if not content:
+            continue
+        # Keep more context for more-recent older turns
+        chars = 160 if idx >= len(older_messages) - 4 else 80
+        snippet = content[:chars] + ("..." if len(content) > chars else "")
+        summary_snippets.append(f"{role.capitalize()}: {snippet}")
 
-    summary_text = (
-        "[Previous Conversation Summary: "
-        + " | ".join(summary_snippets)
-        + "]"
-    )
+    if summary_snippets:
+        summary_text = (
+            "[Previous Conversation Summary: "
+            + " | ".join(summary_snippets)
+            + "]"
+        )
+        compacted: list[dict[str, Any]] = [{"role": "user", "content": summary_text}]
+    else:
+        compacted = []
 
-    # Prepend summary note as system/user context
-    compacted: list[dict[str, Any]] = [
-        {"role": "user", "content": summary_text}
-    ]
     compacted.extend(recent_messages)
     return compacted

@@ -5,6 +5,18 @@ Implements the fundamental observe-think-act reasoning cycle:
 2. Prompts the LLM with conversational context and registered tools.
 3. If tool calls are requested, executes them safely and passes results back.
 4. Repeats until the LLM returns a final response or safety limits are hit.
+
+Security additions (Phase 5):
+- A per-run ``tainted`` flag is set when untrusted web content enters the
+  context.  While tainted, MEDIUM or HIGH tool calls always require approval
+  even when AUTO_APPROVE is on.  The approval message notes the taint reason.
+
+Loop correctness (Phase 6):
+- ``_finalize_run`` is a single helper used for all early-exit paths so the
+  "finalize + save report + format summary" block is never duplicated.
+- The system prompt is built once per run (not at import time and again at
+  each step).
+- The token budget is checked BEFORE the LLM call as well as after.
 """
 
 from typing import Any
@@ -17,14 +29,47 @@ from agent.emergency import (
     start_emergency_listener,
     stop_emergency_listener,
 )
-from agent.guardrails import needs_approval, request_human_approval
+from agent.guardrails import (
+    RISK_LOW,
+    assess_tool_risk,
+    needs_approval,
+    request_human_approval,
+)
 from agent.llm import LLMResponse, call_llm
 from agent.memory import compact_history, get_history, save_message
 from agent.reporter import TaskReport
 from agent.tools import get_tool_schemas, run_tool
 
-# Default fallback system prompt (dynamically enriched per run)
-SYSTEM_PROMPT: str = build_system_prompt()
+# Marker strings produced by web_search / fetch_page (Phase 5)
+# Imported from web_search to keep the definition in one place.
+from agent.tools.web_search import _UNTRUSTED_MARKER
+
+
+def _is_tainted_content(text: str) -> bool:
+    """Return True if ``text`` contains untrusted web content markers."""
+    return _UNTRUSTED_MARKER in text
+
+
+# ---------------------------------------------------------------------------
+# Single helper: finalize a run and return the exit message
+# ---------------------------------------------------------------------------
+
+def _finalize_run(
+    report: TaskReport,
+    steps: int,
+    total_tokens: int,
+    status: str,
+    base_message: str,
+) -> str:
+    """Finalize the TaskReport, optionally save it, and return the exit string."""
+    report.finalize(steps=steps, total_tokens=total_tokens, status=status)
+    if report.has_actions():
+        try:
+            report.save_report()
+        except Exception:
+            pass
+        return base_message + f"\n{report.format_terminal_summary()}"
+    return base_message
 
 
 def run_agent(goal: str, session_id: str | None = None) -> str:
@@ -32,7 +77,7 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
 
     Args:
         goal: The user query or task instruction.
-        session_id: Optional conversation session ID for persistent SQLite memory (Phase 5).
+        session_id: Optional conversation session ID for persistent SQLite memory.
                     If None, the agent runs in stateless mode for this turn.
 
     Returns:
@@ -53,8 +98,12 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
 
     tool_schemas = get_tool_schemas()
     total_tokens: int = 0
+    # Build the system prompt exactly once per run (Phase 6)
     active_system_prompt = build_system_prompt()
     report = TaskReport(goal=goal, session_id=session_id)
+    # Phase 5: tainted flag — set when untrusted web content enters the context
+    tainted: bool = False
+    taint_reason: str = ""
 
     start_emergency_listener()
 
@@ -63,16 +112,22 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
             # Check for user abort trigger
             if is_abort_requested():
                 reason = get_abort_reason()
-                report.finalize(steps=step, total_tokens=total_tokens, status=f"Aborted: {reason}")
-                if report.has_actions():
-                    try:
-                        report.save_report()
-                    except Exception:
-                        pass
-                msg = f"\n🛑 [EMERGENCY STOP] Task was immediately halted ({reason})."
-                if report.has_actions():
-                    msg += f"\n{report.format_terminal_summary()}"
-                return msg
+                return _finalize_run(
+                    report, step, total_tokens,
+                    status=f"Aborted: {reason}",
+                    base_message=f"\n🛑 [EMERGENCY STOP] Task was immediately halted ({reason}).",
+                )
+
+            # Phase 6: check budget BEFORE the LLM call
+            if total_tokens > TOKEN_BUDGET:
+                return _finalize_run(
+                    report, step, total_tokens,
+                    status="Stopped: Token budget exceeded",
+                    base_message=(
+                        f"Agent stopped: Token budget exceeded "
+                        f"({total_tokens} > {TOKEN_BUDGET} tokens used)."
+                    ),
+                )
 
             # 2. Call the provider-neutral LLM interface
             response: LLMResponse = call_llm(
@@ -91,30 +146,23 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
                 if response.tool_calls
                 else "None"
             )
+            taint_indicator = " [TAINTED]" if tainted else ""
             print(
-                f"[Step {step}] Tools: {tool_names} | "
+                f"[Step {step}{taint_indicator}] Tools: {tool_names} | "
                 f"Tokens: in={response.input_tokens}, out={response.output_tokens} | "
                 f"Total: {total_tokens}"
             )
 
-            # Enforce the overall token budget
+            # Enforce the overall token budget (post-call check)
             if total_tokens > TOKEN_BUDGET:
-                report.finalize(
-                    steps=step,
-                    total_tokens=total_tokens,
+                return _finalize_run(
+                    report, step, total_tokens,
                     status="Stopped: Token budget exceeded",
+                    base_message=(
+                        f"Agent stopped: Token budget exceeded "
+                        f"({total_tokens} > {TOKEN_BUDGET} tokens used)."
+                    ),
                 )
-                msg = (
-                    f"Agent stopped: Token budget exceeded "
-                    f"({total_tokens} > {TOKEN_BUDGET} tokens used)."
-                )
-                if report.has_actions():
-                    try:
-                        report.save_report()
-                    except Exception:
-                        pass
-                    msg += f"\n{report.format_terminal_summary()}"
-                return msg
 
             # 3. Append assistant's reply to conversation history and memory
             assistant_msg: dict[str, Any] = {
@@ -142,39 +190,39 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
                     final_text += (
                         "\n[Warning: Model output was truncated because max tokens was reached.]"
                     )
-                report.finalize(
-                    steps=step,
-                    total_tokens=total_tokens,
+                return _finalize_run(
+                    report, step, total_tokens,
                     status="Completed",
+                    base_message=final_text,
                 )
-                if report.has_actions():
-                    try:
-                        report.save_report()
-                    except Exception:
-                        pass
-                    final_text += f"\n{report.format_terminal_summary()}"
-                return final_text
 
             # 5. Otherwise, execute each requested tool and append results to history
             for tc in response.tool_calls:
                 # Check for user abort trigger between tool executions
                 if is_abort_requested():
                     reason = get_abort_reason()
-                    report.finalize(steps=step, total_tokens=total_tokens, status=f"Aborted: {reason}")
-                    if report.has_actions():
-                        try:
-                            report.save_report()
-                        except Exception:
-                            pass
-                    msg = f"\n🛑 [EMERGENCY STOP] Task was immediately halted ({reason})."
-                    if report.has_actions():
-                        msg += f"\n{report.format_terminal_summary()}"
-                    return msg
+                    return _finalize_run(
+                        report, step, total_tokens,
+                        status=f"Aborted: {reason}",
+                        base_message=f"\n🛑 [EMERGENCY STOP] Task was immediately halted ({reason}).",
+                    )
+
+                # Phase 5 taint gate: while tainted, force approval for MEDIUM/HIGH tools
+                risk_level, _risk_reason = assess_tool_risk(tc.name, tc.args)
+                force_approval_due_to_taint = tainted and risk_level != RISK_LOW
 
                 # Phase 3: Human Approval & Guardrail Check
-                # Check if this tool invocation poses risk (e.g. mutating files).
-                if needs_approval(tool_name=tc.name, args=tc.args):
-                    is_approved = request_human_approval(tool_name=tc.name, args=tc.args)
+                if needs_approval(tool_name=tc.name, args=tc.args) or force_approval_due_to_taint:
+                    approval_note = (
+                        f" [requested after reading web content: {taint_reason}]"
+                        if force_approval_due_to_taint
+                        else ""
+                    )
+                    is_approved = request_human_approval(
+                        tool_name=tc.name,
+                        args=tc.args,
+                        extra_note=approval_note,
+                    )
                     if not is_approved:
                         # Provide feedback to the LLM that the user declined permission
                         denied_msg = (
@@ -208,6 +256,11 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
                     status=status,
                 )
 
+                # Phase 5: set tainted flag if the result contains untrusted web content
+                if _is_tainted_content(result):
+                    tainted = True
+                    taint_reason = tc.name
+
                 tool_turn: dict[str, Any] = {
                     "role": "tool",
                     "tool_call_id": tc.id,
@@ -219,33 +272,22 @@ def run_agent(goal: str, session_id: str | None = None) -> str:
                     save_message(session_id=session_id, message=tool_turn)
 
         # Reached step limit without concluding
-        report.finalize(
-            steps=MAX_STEPS,
-            total_tokens=total_tokens,
+        return _finalize_run(
+            report, MAX_STEPS, total_tokens,
             status=f"Stopped: Step limit reached ({MAX_STEPS} steps)",
+            base_message=f"Agent stopped: step limit reached ({MAX_STEPS} steps).",
         )
-        msg = f"Agent stopped: step limit reached ({MAX_STEPS} steps)."
-        if report.has_actions():
-            try:
-                report.save_report()
-            except Exception:
-                pass
-            msg += f"\n{report.format_terminal_summary()}"
-        return msg
 
     except KeyboardInterrupt:
         reason = "Keyboard interrupt (Ctrl+C)"
         request_abort(reason)
-        report.finalize(steps=step if "step" in locals() else 1, total_tokens=total_tokens, status=f"Aborted: {reason}")
-        if report.has_actions():
-            try:
-                report.save_report()
-            except Exception:
-                pass
-        msg = f"\n🛑 [EMERGENCY STOP] Task was immediately halted by user ({reason})."
-        if report.has_actions():
-            msg += f"\n{report.format_terminal_summary()}"
-        return msg
+        return _finalize_run(
+            report,
+            step if "step" in locals() else 1,  # type: ignore[name-defined]
+            total_tokens,
+            status=f"Aborted: {reason}",
+            base_message=f"\n🛑 [EMERGENCY STOP] Task was immediately halted by user ({reason}).",
+        )
 
     finally:
         stop_emergency_listener()

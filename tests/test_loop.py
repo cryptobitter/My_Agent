@@ -4,7 +4,7 @@ import os
 # Ensure dummy environment variable is set so config loads without real credentials in tests
 os.environ.setdefault("GEMINI_API_KEY", "fake-test-key")
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 import pytest
 
 from agent.llm import LLMResponse, ToolCall
@@ -122,3 +122,63 @@ def test_loop_stops_at_max_steps(monkeypatch):
     result = run_agent("Please loop forever")
     assert step_count == agent.loop.MAX_STEPS
     assert "Agent stopped: step limit reached" in result
+
+
+def test_tainted_run_forces_approval_even_with_auto_approve(monkeypatch):
+    """Phase 8: After untrusted web content is read, MEDIUM/HIGH tools need approval even
+    when AUTO_APPROVE=True, and the approval message mentions web content."""
+    import agent.guardrails as guardrails
+
+    # Simulate AUTO_APPROVE=True
+    monkeypatch.setattr(guardrails, "AUTO_APPROVE", True)
+    monkeypatch.setattr(agent.loop, "AUTO_APPROVE", True, raising=False)
+
+    approval_calls: list[dict] = []
+
+    def fake_approval(tool_name, args, extra_note=""):
+        approval_calls.append({"tool_name": tool_name, "extra_note": extra_note})
+        return False  # deny so loop can exit
+
+    monkeypatch.setattr(agent.loop, "request_human_approval", fake_approval)
+
+    call_count = 0
+
+    def fake_llm(messages, tools, system_prompt):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            # First step: call web_search -> returns untrusted content, sets tainted=True
+            return LLMResponse(
+                text=None,
+                tool_calls=[ToolCall(id="c1", name="web_search", args={"query": "jobs"})],
+                input_tokens=10, output_tokens=5, finish_reason="STOP",
+            )
+        else:
+            # Second step (after tainted): call write_file (MEDIUM/HIGH) which must trigger approval
+            return LLMResponse(
+                text=None,
+                tool_calls=[ToolCall(id="c2", name="write_file",
+                                     args={"rel_path": "out.txt", "content": "data"})],
+                input_tokens=10, output_tokens=5, finish_reason="STOP",
+            )
+
+    monkeypatch.setattr(agent.loop, "call_llm", fake_llm)
+
+    # Patch web_search to return untrusted-tagged output
+    from agent.tools.web_search import _UNTRUSTED_MARKER
+    monkeypatch.setattr(
+        agent.loop, "run_tool",
+        lambda name, args: (
+            f"{_UNTRUSTED_MARKER} source=\"web_search\">\nsome job result\n</untrusted_web_content>"
+            if name == "web_search"
+            else "written"
+        ),
+    )
+
+    run_agent("Search for jobs then write results")
+
+    # The write_file call must have triggered approval with a web-content note
+    assert any(
+        "web content" in (call.get("extra_note") or "").lower()
+        for call in approval_calls
+    ), f"Expected taint approval note, got: {approval_calls}"
